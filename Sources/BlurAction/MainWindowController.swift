@@ -137,6 +137,7 @@ final class MainWindowController: NSWindowController {
     let residentPatternCheckbox = NSButton(checkboxWithTitle: "주민등록번호", target: nil, action: nil)
     let digitsPatternCheckbox = NSButton(checkboxWithTitle: "숫자", target: nil, action: nil)
     let digitsCountField = NSTextField(string: "8")
+    let digitsUnitLabel = NSTextField(labelWithString: "자리")
     let tolerantPhraseCheckbox = NSButton(checkboxWithTitle: "비슷한 글자도 찾기", target: nil, action: nil)
     let decorationField = NSTextField()
     let decorationScale = NSSlider(value: 80, minValue: 20, maxValue: 100, target: nil, action: nil)
@@ -645,6 +646,8 @@ final class MainWindowController: NSWindowController {
                         digitsCountField, tolerantPhraseCheckbox] as [NSControl] {
             control.isEnabled = !value
         }
+        // A plain label does not dim with the controls beside it.
+        digitsUnitLabel.textColor = value ? .disabledControlTextColor : .labelColor
         mainContainer.playPauseButton.isEnabled = !value && doc.hasVideo
         mainContainer.slider.isEnabled = !value && doc.hasVideo
         mainContainer.previousPageButton.isEnabled = !value && (pageWorkspace?.currentIndex ?? 0) > 0

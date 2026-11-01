@@ -293,6 +293,7 @@ struct TaskSidebarTests {
             .first { $0.accessibilityLabel() == "가림에 붙일 내용" })
         #expect(!field.isEnabled && !start.isEnabled && !session.tools.isEnabled)
         #expect(!session.container.slider.isEnabled)
+        #expect(session.controller.digitsUnitLabel.textColor == .disabledControlTextColor, "The digit unit dims with its field")
         let cancel = try button("취소", in: session)
         #expect(!cancel.isHiddenOrHasHiddenAncestor && cancel.isEnabled)
         try capture("video-busy-cancel", in: session)
@@ -300,6 +301,7 @@ struct TaskSidebarTests {
         try await waitUntil { !session.controller.isExporting }
         #expect(session.canvas.isEditable && field.isEnabled && start.isEnabled && session.tools.isEnabled)
         #expect(session.container.slider.isEnabled)
+        #expect(session.controller.digitsUnitLabel.textColor == .labelColor)
         #expect(try session.controller.projectData(producerVersion: "task-sidebar-test") == before)
         #expect(try VideoProjectSourceBinding.Source.capture(source) == identity)
     }

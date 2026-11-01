@@ -155,8 +155,7 @@ extension MainWindowController {
         digitsCountField.alignment = .right
         digitsCountField.toolTip = "찾을 숫자 자릿수(4~20)"
         digitsCountField.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        let digitsUnit = NSTextField(labelWithString: "자리")
-        digitsUnit.font = .systemFont(ofSize: 12)
+        digitsUnitLabel.font = .systemFont(ofSize: 12)
         tolerantPhraseCheckbox.toolTip = "0과 O, 1과 l처럼 헷갈리는 글자를 같게 보고, 네 글자 이상 문구는 한 글자까지 다르게 읽혀도 찾습니다. 숫자만 있는 문구는 한 자리도 다르면 찾지 않습니다."
         for box in [phonePatternCheckbox, emailPatternCheckbox, residentPatternCheckbox, digitsPatternCheckbox, tolerantPhraseCheckbox] {
             box.controlSize = .small
@@ -164,9 +163,9 @@ extension MainWindowController {
         }
         let patternRow = NSStackView(views: [phonePatternCheckbox, emailPatternCheckbox, residentPatternCheckbox])
         patternRow.spacing = 8
-        let digitsRow = NSStackView(views: [digitsPatternCheckbox, digitsCountField, digitsUnit, tolerantPhraseCheckbox])
+        let digitsRow = NSStackView(views: [digitsPatternCheckbox, digitsCountField, digitsUnitLabel, tolerantPhraseCheckbox])
         digitsRow.spacing = 4
-        digitsRow.setCustomSpacing(16, after: digitsUnit)
+        digitsRow.setCustomSpacing(16, after: digitsUnitLabel)
         let phraseRow = NSStackView(views: [phraseField, patternRow, digitsRow, phraseButton])
         phraseRow.orientation = .vertical
         phraseRow.alignment = .leading
