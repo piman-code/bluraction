@@ -157,6 +157,10 @@ extension MainWindowController {
         recordPositionButton.isEnabled = canEditRange && playheadTime != nil
         autoTrackButton.isEnabled = doc.hasVideo && (hasSelection || multiSelection.count > 1) && !isExporting
         trackAfterFindCheckbox.isHidden = !doc.hasVideo
+        // Video follows each phrase over time; a still image or page is covered once.
+        phraseButton.title = doc.hasVideo ? "문구 찾아 추적" : "문구 찾아 가리기"
+        phraseButton.toolTip = doc.hasVideo ? "문구를 읽고 그 줄을 추적합니다. 인식이 끊긴 구간은 확인 목록에 남깁니다."
+                                            : "지금 페이지에서 문구를 읽고 그 자리를 가립니다."
         for button in [findFacesButton, findTextButton] { button.isEnabled = doc.mediaKind != .none && !isExporting }
         let foundLeft = !foundIDsStillHere.isEmpty && !isExporting
         selectFoundButton.isEnabled = foundLeft

@@ -8,7 +8,7 @@ import CoreImage
 /// for on, and places the covers.
 @MainActor
 final class FindCoordinator {
-    typealias TrackPhrases = (URL, Double, [String], ObjectTracker.Cancellation,
+    typealias TrackPhrases = (URL, Double, PhraseQuery, ObjectTracker.Cancellation,
                               @escaping (CIImage) throws -> [AutoDetector.RecognizedLine],
                               @escaping (Double) -> Void) async throws -> PhraseTracker.Outcome
 
@@ -85,7 +85,7 @@ final class FindCoordinator {
     }
 
     /// Reads `phrases` at each sample time (a still image is read once), off the main actor. Becomes `phraseTask`.
-    func startPhraseSearch(_ phrases: [String], still: CGImage?, url: URL?,
+    func startPhraseSearch(_ phrases: PhraseQuery, still: CGImage?, url: URL?,
                            sampling: (times: [Double], step: Double), duration: Double,
                            report: @escaping @MainActor (Int, Int) -> Void) -> Task<Result<[PhraseCover.Span], Error>, Never> {
         let recognize = recognizeLines
@@ -121,7 +121,7 @@ final class FindCoordinator {
 
     /// Finds and follows `phrases` through a video, off the main actor. Sets `phraseTrackingCancellation`
     /// and `phraseTrackingTask`; returns both.
-    func startPhraseTracking(_ phrases: [String], url: URL, duration: Double,
+    func startPhraseTracking(_ phrases: PhraseQuery, url: URL, duration: Double,
                              report: @escaping (Double) -> Void)
         -> (task: Task<Result<PhraseTracker.Outcome, Error>, Never>, cancellation: ObjectTracker.Cancellation) {
         let recognize = recognizeLines, run = trackPhrases

@@ -69,7 +69,7 @@ enum PhraseTracker {
     static let maximumKeyframes = 60_000
     static let maximumDuration = 6 * 60 * 60.0
 
-    static func track(url: URL, duration: Double, phrases: [String],
+    static func track(url: URL, duration: Double, phrases: PhraseQuery,
                       cancellation: ObjectTracker.Cancellation,
                       recognizeLines: @escaping (CIImage) throws -> [AutoDetector.RecognizedLine] = AutoDetector.recognizedLines,
                       progress: @escaping (Double) -> Void) async throws -> Outcome {
@@ -131,11 +131,10 @@ enum PhraseTracker {
         return result
     }
 
-    static func track(duration: Double, phrases: [String], cancellation: ObjectTracker.Cancellation,
+    static func track(duration: Double, phrases: PhraseQuery, cancellation: ObjectTracker.Cancellation,
                       dependencies: Dependencies, recognitionStep: Double = 1, birthProbeStep: Double? = nil,
                       terminalRecognitionTime: Double? = nil,
                       progress: @escaping (Double) -> Void = { _ in }) async throws -> Outcome {
-        let phrases = Array(Set(phrases.map(PhraseCover.normalize).filter { $0.count >= PhraseCover.minimumLength })).sorted()
         guard duration.isFinite, duration > 0, recognitionStep.isFinite, recognitionStep > 0, !phrases.isEmpty else { throw TrackError.invalidInput }
         if let birthProbeStep, !birthProbeStep.isFinite || birthProbeStep <= 0 { throw TrackError.invalidInput }
         if let terminalRecognitionTime, !terminalRecognitionTime.isFinite || terminalRecognitionTime < 0 || terminalRecognitionTime >= duration {
@@ -332,7 +331,7 @@ enum PhraseTracker {
                                 // term: full-line and tiled OCR may read different additional
                                 // wanted words in the same physical line.
                                 let wanted = PhraseCover.parse(hit.phrase).phrases
-                                let observed = hits(snapshot.lines, phrases: wanted)
+                                let observed = hits(snapshot.lines, phrases: phrases.narrowed(to: wanted))
                                 let direct = observed.filter { AutoDetector.overlap($0.box, hit.box) >= 0.25 }
                                 // The same sentence may also appear elsewhere on screen.
                                 // A unique direct positional observation wins; semantic motion
@@ -406,14 +405,15 @@ enum PhraseTracker {
     }
 
     private struct Hit { var phrase: String; var box: CGRect; var evidence: [CGPoint]?; var recognizedText: String }
-    private static func hits(_ lines: [AutoDetector.RecognizedLine], phrases: [String]) -> [Hit] {
+    private static func hits(_ lines: [AutoDetector.RecognizedLine], phrases: PhraseQuery) -> [Hit] {
         var result: [Hit] = []
         for line in lines.sorted(by: { $0.box.width * $0.box.height > $1.box.width * $1.box.height }) {
-            let matches = phrases.filter { PhraseCover.matches(line.text, phrases: [$0]) }
+            // Pattern labels are the values read, so the hit follows that value from here on.
+            let matches = phrases.labels(in: line.text)
             guard !matches.isEmpty, line.box.width > 0, line.box.height > 0,
                   [line.box.minX, line.box.minY, line.box.width, line.box.height].allSatisfy(\.isFinite) else { continue }
             let hit = Hit(phrase: matches.joined(separator: ", "), box: PhraseCover.coverBox(line.box),
-                          evidence: AutoDetector.phraseEvidence(line: line, phrases: matches),
+                          evidence: AutoDetector.phraseEvidence(line: line, phrases: phrases.narrowed(to: matches)),
                           recognizedText: PhraseCover.normalize(line.text))
             guard !result.contains(where: { existing in
                 guard existing.phrase == hit.phrase else { return false }

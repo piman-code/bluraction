@@ -131,7 +131,7 @@ enum AutoDetector {
     /// bounded: a long clip keeps generous covers instead of extrapolating sparse observations.
     static func refineTracks(url: URL, target: Target, tracks: [[ObjectTracker.Sample]],
                              cancellation: ObjectTracker.Cancellation,
-                             phrases: [String]? = nil) async throws -> [[PhraseTracker.CoverEvidence]] {
+                             phrases: PhraseQuery? = nil) async throws -> [[PhraseTracker.CoverEvidence]] {
         var result = tracks.map { _ in [PhraseTracker.CoverEvidence]() }
         guard tracks.count <= 64, tracks.reduce(0, { $0 + $1.count }) <= 9_000 else { return result }
         struct FrameReference { var track: Int; var sample: ObjectTracker.Sample }
@@ -315,25 +315,17 @@ enum AutoDetector {
 
     /// Observed character quads corresponding to every normalized phrase occurrence. No guessed
     /// proportional slicing: missing boxes, expanded Unicode mappings, or weak OCR use the line.
-    static func phraseEvidence(line: RecognizedLine, phrases: [String]) -> [CGPoint]? {
-        guard (line.confidence ?? 0) >= 0.65, validQuad(line.quad) else { return nil }
+    static func phraseEvidence(line: RecognizedLine, phrases: PhraseQuery) -> [CGPoint]? {
+        guard (line.confidence ?? 0) >= 0.65, validQuad(line.quad), !phrases.isEmpty else { return nil }
         let normal = PhraseCover.normalize(line.text)
-        let wanted = Array(Set(phrases.map(PhraseCover.normalize).filter { $0.count >= PhraseCover.minimumLength }))
-        guard !wanted.isEmpty else { return nil }
+        let found = phrases.matches(in: line.text)
         if line.fragments.isEmpty {
-            return wanted.contains(normal) ? line.quad : nil
+            return found.contains { $0.range == 0..<normal.count } ? line.quad : nil
         }
         let pieces = line.fragments.map { PhraseCover.normalize($0.text) }
         guard pieces.joined() == normal else { return nil }
-        let characters = Array(normal)
         var selected = Set<Int>()
-        for phrase in wanted {
-            let needle = Array(phrase)
-            guard needle.count <= characters.count else { continue }
-            for start in 0...(characters.count - needle.count) where Array(characters[start..<(start + needle.count)]) == needle {
-                selected.formUnion(start..<(start + needle.count))
-            }
-        }
+        for match in found { selected.formUnion(match.range) }
         guard !selected.isEmpty else { return nil }
         var offset = 0, points: [CGPoint] = []
         for (fragment, piece) in zip(line.fragments, pieces) {

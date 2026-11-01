@@ -60,7 +60,7 @@ struct PhraseGapVideoTests {
         let duration = try await VideoAssetPolicy.asset(url: input).load(.duration).seconds
         let reuseOutput = ProcessInfo.processInfo.environment["BLURACTION_PHRASE_GAP_REUSE_OUTPUT"]
         let trackingStarted = ProcessInfo.processInfo.systemUptime
-        let result: PhraseTracker.Outcome? = reuseOutput == nil ? try await PhraseTracker.track(url: input, duration: duration, phrases: phrases, cancellation: .init(), progress: { _ in }) : nil
+        let result: PhraseTracker.Outcome? = reuseOutput == nil ? try await PhraseTracker.track(url: input, duration: duration, phrases: PhraseQuery(phrases), cancellation: .init(), progress: { _ in }) : nil
         let trackingSeconds = ProcessInfo.processInfo.systemUptime - trackingStarted
         let directory = try VideoExportTests().directory()
         let s = VideoSession(directory: directory)
@@ -179,10 +179,10 @@ struct PhraseGapVideoTests {
         let asset = VideoAssetPolicy.asset(url: input)
         let duration = try await asset.load(.duration).seconds
         var reads: [[String: Any]] = []
-        let result = try await PhraseTracker.track(url: input, duration: duration, phrases: phrases, cancellation: .init(), recognizeLines: { image in
+        let result = try await PhraseTracker.track(url: input, duration: duration, phrases: PhraseQuery(phrases), cancellation: .init(), recognizeLines: { image in
             let lines = try AutoDetector.recognizedLines(in: image)
             // Only target-matching text is recorded; unrelated screen content stays local.
-            reads.append(["requestIndex": reads.count, "matching": lines.filter { PhraseCover.matches($0.text, phrases: phrases) }.map { line in ["matchedPhrases": phrases.filter { PhraseCover.matches(line.text, phrases: [$0]) }, "box": [line.box.minX, line.box.minY, line.box.width, line.box.height]] }])
+            reads.append(["requestIndex": reads.count, "matching": lines.filter { PhraseCover.matches($0.text, phrases: PhraseQuery(phrases)) }.map { line in ["matchedPhrases": phrases.filter { PhraseCover.matches(line.text, phrases: [$0]) }, "box": [line.box.minX, line.box.minY, line.box.width, line.box.height]] }])
             return lines
         }, progress: { _ in })
         let tracks = result.tracks.map { t -> [String: Any] in

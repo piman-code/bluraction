@@ -147,13 +147,31 @@ extension MainWindowController {
         phraseButton.controlSize = .small
         phraseButton.target = self
         phraseButton.action = #selector(findPhrasesTapped)
-        phraseButton.title = "문구 찾아 추적"
-        phraseButton.toolTip = "문구를 읽고 그 줄을 추적합니다. 인식이 끊긴 구간은 확인 목록에 남깁니다."
-        let phraseRow = NSStackView(views: [phraseField, phraseButton])
+        phonePatternCheckbox.toolTip = "010-1234-5678, 02-123-4567, +82 10-… 같은 전화번호를 찾습니다."
+        emailPatternCheckbox.toolTip = "name@example.com 같은 이메일 주소를 찾습니다."
+        residentPatternCheckbox.toolTip = "생년월일 6자리와 뒷자리 7자리(가려진 *도 포함)를 찾습니다. 날짜가 맞지 않으면 건너뜁니다."
+        digitsPatternCheckbox.toolTip = "학번·사번처럼 정확히 이 자릿수인 숫자를 찾습니다(4~20자리)."
+        digitsCountField.controlSize = .small
+        digitsCountField.alignment = .right
+        digitsCountField.toolTip = "찾을 숫자 자릿수(4~20)"
+        digitsCountField.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        let digitsUnit = NSTextField(labelWithString: "자리")
+        digitsUnit.font = .systemFont(ofSize: 12)
+        tolerantPhraseCheckbox.toolTip = "0과 O, 1과 l처럼 헷갈리는 글자를 같게 보고, 네 글자 이상 문구는 한 글자까지 다르게 읽혀도 찾습니다. 숫자만 있는 문구는 한 자리도 다르면 찾지 않습니다."
+        for box in [phonePatternCheckbox, emailPatternCheckbox, residentPatternCheckbox, digitsPatternCheckbox, tolerantPhraseCheckbox] {
+            box.controlSize = .small
+            box.font = .systemFont(ofSize: 12)
+        }
+        let patternRow = NSStackView(views: [phonePatternCheckbox, emailPatternCheckbox, residentPatternCheckbox])
+        patternRow.spacing = 8
+        let digitsRow = NSStackView(views: [digitsPatternCheckbox, digitsCountField, digitsUnit, tolerantPhraseCheckbox])
+        digitsRow.spacing = 4
+        digitsRow.setCustomSpacing(16, after: digitsUnit)
+        let phraseRow = NSStackView(views: [phraseField, patternRow, digitsRow, phraseButton])
         phraseRow.orientation = .vertical
         phraseRow.alignment = .leading
         phraseRow.spacing = 6
-        let phraseHint = NSTextField(wrappingLabelWithString: "입력한 문구가 포함된 줄을 찾아 추적합니다. 짧거나 흐린 글자는 놓칠 수 있어 결과를 확인하세요. 긴 영상은 실제 검사 간격을 표시합니다.")
+        let phraseHint = NSTextField(wrappingLabelWithString: "입력한 문구나 고른 형식이 들어 있는 곳을 찾아 가립니다(영상은 추적). 짧거나 흐린 글자는 놓칠 수 있어 결과를 확인하세요. 긴 영상은 실제 검사 간격을 표시합니다.")
         phraseHint.font = .systemFont(ofSize: 12)
         phraseHint.textColor = .secondaryLabelColor
         phraseHint.preferredMaxLayoutWidth = 290

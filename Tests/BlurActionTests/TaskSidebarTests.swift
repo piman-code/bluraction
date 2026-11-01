@@ -154,6 +154,36 @@ struct TaskSidebarTests {
         assertVisible(try button("내보내기", in: session), in: session)
     }
 
+    @Test func phraseOptionsFitTheFindPanelWithoutClippingOrOverlap() async throws {
+        let session = try await ImageSession.open()
+        defer { close(session) }
+        let controller = session.controller
+        let clip = try #require(controller.findTools.enclosingScrollView?.contentView ?? controller.findTools.superview)
+        for size in [CGSize(width: 1200, height: 800), CGSize(width: 640, height: 420)] {
+            session.window.setContentSize(size)
+            try choose(0, in: session)
+            let controls: [NSView] = [controller.phraseField, controller.phonePatternCheckbox, controller.emailPatternCheckbox,
+                                      controller.residentPatternCheckbox, controller.digitsPatternCheckbox, controller.digitsCountField,
+                                      controller.tolerantPhraseCheckbox, controller.phraseButton]
+            var boxes: [CGRect] = []
+            for control in controls {
+                #expect(!control.isHiddenOrHasHiddenAncestor && control.bounds.width > 0 && control.bounds.height > 0)
+                if let button = control as? NSButton {
+                    #expect(button.bounds.width + 0.5 >= button.intrinsicContentSize.width, "\(button.title) is not truncated")
+                }
+                let box = control.convert(control.bounds, to: clip)
+                #expect(box.minX >= clip.bounds.minX - 0.5 && box.maxX <= clip.bounds.maxX + 0.5,
+                        "\(control) stays inside the panel width: \(box) in \(clip.bounds)")
+                boxes.append(box)
+            }
+            for (i, a) in boxes.enumerated() {
+                for b in boxes[(i + 1)...] { #expect(a.intersection(b).width < 1 || a.intersection(b).height < 1, "\(a) overlaps \(b)") }
+            }
+            #expect(controller.phraseButton.title == "문구 찾아 가리기", "A still image is covered once, not tracked")
+            try capture("find-phrase-options-\(Int(size.width))", in: session)
+        }
+    }
+
     @Test func drawingAndEraserModesRetainTheirNativeControlsAfterTaskChanges() async throws {
         let session = try await ImageSession.open()
         defer { close(session) }

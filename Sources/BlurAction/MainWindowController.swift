@@ -131,6 +131,13 @@ final class MainWindowController: NSWindowController {
     let pickHiddenCheckbox = NSButton(checkboxWithTitle: "숨긴 블러 영역도 캔버스에서 고르기", target: nil, action: nil)
     let phraseField = NSTextField()
     let phraseButton = NSButton(title: "문구 찾아 가리기", target: nil, action: nil)
+    /// 문구 가리기 options: preset patterns and look-alike tolerance (see `PhraseQuery`).
+    let phonePatternCheckbox = NSButton(checkboxWithTitle: "전화번호", target: nil, action: nil)
+    let emailPatternCheckbox = NSButton(checkboxWithTitle: "이메일", target: nil, action: nil)
+    let residentPatternCheckbox = NSButton(checkboxWithTitle: "주민등록번호", target: nil, action: nil)
+    let digitsPatternCheckbox = NSButton(checkboxWithTitle: "숫자", target: nil, action: nil)
+    let digitsCountField = NSTextField(string: "8")
+    let tolerantPhraseCheckbox = NSButton(checkboxWithTitle: "비슷한 글자도 찾기", target: nil, action: nil)
     let decorationField = NSTextField()
     let decorationScale = NSSlider(value: 80, minValue: 20, maxValue: 100, target: nil, action: nil)
     let decorationApply = NSButton(title: "붙이기", target: nil, action: nil)
@@ -633,7 +640,9 @@ final class MainWindowController: NSWindowController {
                         trackMotionCheckbox, eraserModeSegment, eraseFromNowCheckbox, eraserTargetPopup,
                         textFontPopup, textBoldCheckbox, textBackgroundPopup, trackDirectionPopup, smoothTrackingCheckbox,
                         reacquireFacesCheckbox, findFacesButton, findTextButton, trackAfterFindCheckbox, pickHiddenCheckbox,
-                        selectFoundButton, deleteFoundButton, phraseButton, phraseField, personButton] as [NSControl] {
+                        selectFoundButton, deleteFoundButton, phraseButton, phraseField, personButton,
+                        phonePatternCheckbox, emailPatternCheckbox, residentPatternCheckbox, digitsPatternCheckbox,
+                        digitsCountField, tolerantPhraseCheckbox] as [NSControl] {
             control.isEnabled = !value
         }
         mainContainer.playPauseButton.isEnabled = !value && doc.hasVideo

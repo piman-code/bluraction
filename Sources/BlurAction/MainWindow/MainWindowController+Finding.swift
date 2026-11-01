@@ -164,16 +164,30 @@ extension MainWindowController {
     func findPhrases(_ text: String? = nil, completion: (() -> Void)? = nil) {
         guard !isExporting, doc.mediaKind != .none, canvas.bounds.width > 0, canvas.bounds.height > 0 else { NSSound.beep(); completion?(); return }
         let parsed = PhraseCover.parse(text ?? phraseField.stringValue)
-        guard !parsed.phrases.isEmpty else {
-            workflowHint.stringValue = "가릴 문구를 두 글자 이상 입력하세요. 여러 개는 쉼표로 나눕니다."
+        var patterns: [PhraseQuery.Pattern] = []
+        if phonePatternCheckbox.state == .on { patterns.append(.phone) }
+        if emailPatternCheckbox.state == .on { patterns.append(.email) }
+        if residentPatternCheckbox.state == .on { patterns.append(.residentNumber) }
+        if digitsPatternCheckbox.state == .on {
+            guard let count = Int(digitsCountField.stringValue.trimmingCharacters(in: .whitespaces)),
+                  PhraseQuery.digitCounts.contains(count) else {
+                workflowHint.stringValue = "숫자 자릿수는 4에서 20 사이로 적으세요."
+                completion?()
+                return
+            }
+            patterns.append(.digits(count))
+        }
+        let phrases = PhraseQuery(parsed.phrases, patterns: patterns, tolerant: tolerantPhraseCheckbox.state == .on)
+        guard !phrases.isEmpty else {
+            workflowHint.stringValue = "가릴 문구를 두 글자 이상 입력하거나 찾을 형식을 고르세요. 여러 문구는 쉼표로 나눕니다."
             completion?()
             return
         }
         if doc.hasVideo {
-            findAndTrackPhrases(parsed.phrases, completion: completion)
+            findAndTrackPhrases(phrases, completion: completion)
             return
         }
-        let phrases = parsed.phrases, tooShort = parsed.tooShort
+        let tooShort = parsed.tooShort
         let url = doc.url
         let still = doc.hasVideo ? nil : doc.currentCGImage
         let isVideo = doc.hasVideo

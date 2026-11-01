@@ -101,7 +101,7 @@ struct SyntheticPhrasePerformanceTests {
         var ocrSeconds = 0.0, reads = 0
         var firstProgressOne: Double?
         var progressRows: [[String: Double]] = []
-        let result = try await PhraseTracker.track(url: input, duration: duration, phrases: phrases, cancellation: .init(), recognizeLines: { image in
+        let result = try await PhraseTracker.track(url: input, duration: duration, phrases: PhraseQuery(phrases), cancellation: .init(), recognizeLines: { image in
             let clock = ProcessInfo.processInfo.systemUptime
             let lines = try AutoDetector.recognizedLines(in: image)
             ocrSeconds += ProcessInfo.processInfo.systemUptime - clock

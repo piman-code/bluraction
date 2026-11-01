@@ -228,7 +228,7 @@ extension MainWindowController {
         return true
     }
 
-    func findAndTrackPhrases(_ phrases: [String], completion: (() -> Void)?) {
+    func findAndTrackPhrases(_ phrases: PhraseQuery, completion: (() -> Void)?) {
         guard let url = doc.url else { completion?(); return }
         do { try doc.validateSourceUnchanged() } catch { showError(error.localizedDescription); completion?(); return }
         stopPlayback(); endGesture()
