@@ -149,19 +149,23 @@ struct PageWorkspace {
                 Int64(status.st_ctimespec.tv_sec), Int64(status.st_ctimespec.tv_nsec)]
     }
 
-    private func validateSourceIdentity(_ url: URL) throws {
+    /// Returns whether the file metadata still matches the opening baseline.
+    /// macOS can touch ctime without changing bytes (extended attributes such as
+    /// last-used dates, iCloud or Spotlight), so a mismatch only forces a re-hash.
+    @discardableResult
+    private func validateSourceIdentity(_ url: URL) throws -> Bool {
         let key = url.standardizedFileURL
         let state = try Self.fileState(of: url)
-        guard sourceIdentities[key] == url.resolvingSymlinksInPath().standardizedFileURL,
-              sourceFileStates[key].map({ $0 == state }) ?? true else {
+        guard sourceIdentities[key] == url.resolvingSymlinksInPath().standardizedFileURL else {
             throw WorkspaceError.sourceChanged
         }
+        return sourceFileStates[key].map({ $0 == state }) ?? true
     }
 
     private func validatePageSource(_ url: URL, hash: Bool) throws {
-        try validateSourceIdentity(url)
+        let metadataUnchanged = try validateSourceIdentity(url)
         guard let expected = sourceDigests[url.standardizedFileURL] else { throw WorkspaceError.sourceChanged }
-        if hash, try Self.digest(of: url) != expected { throw WorkspaceError.sourceChanged }
+        if hash || !metadataUnchanged, try Self.digest(of: url) != expected { throw WorkspaceError.sourceChanged }
     }
 
     func image(at index: Int) throws -> CGImage {
