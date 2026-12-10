@@ -576,4 +576,78 @@ struct VideoProjectFileTests {
         #expect(sourceAfter == original); #expect(authoredAfter == original)
         #expect(controller.window?.isDocumentEdited == true)
     }
+
+    /// macOS-style metadata-only churn: an extended attribute moves ctime and
+    /// an explicit touch moves mtime, while the bytes stay the same.
+    private func touchTimestampsOnly(_ url: URL) throws {
+        let name = "com.apple.lastuseddate#PS", value = [UInt8](repeating: 7, count: 16)
+        guard setxattr(url.path, name, value, value.count, 0, 0) == 0 else { throw POSIXError(.EIO) }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3_600)], ofItemAtPath: url.path)
+    }
+    private func timestamps(_ source: VideoProjectSourceBinding.Source) -> ArraySlice<Int64> { source.metadata.dropFirst(3) }
+
+    @Test
+    func timestampOnlyChangeKeepsSourceBoundAndRehashes() throws {
+        let f = try folder(); defer { try? FileManager.default.removeItem(at: f) }
+        let b = try binding(f), original = b.source
+        try touchTimestampsOnly(original.url)
+        let touched = try VideoProjectSourceBinding.Source.capture(original.url)
+        #expect(timestamps(touched) != timestamps(original))
+        #expect(touched.identity == original.identity)
+        #expect(touched != original)
+        #expect(original.sameContent(as: touched))
+        try original.validateIdentity()
+        let refreshed = try original.validate()
+        #expect(refreshed.sha256 == original.sha256)
+        #expect(timestamps(refreshed) == timestamps(touched))
+        try refreshed.validateIdentity()
+        let preserved = try Data(contentsOf: original.url); #expect(preserved == Data("original fixture bytes".utf8))
+    }
+
+    @Test
+    func contentChangeStillRejectedAfterTimestampTolerance() throws {
+        let f = try folder(); defer { try? FileManager.default.removeItem(at: f) }
+        let b = try binding(f), original = b.source
+        let modified = try FileManager.default.attributesOfItem(atPath: original.url.path)[.modificationDate] as? Date
+        // Same length, different bytes, mtime restored: only ctime and the hash differ.
+        try Data("ORIGINAL fixture bytes".utf8).write(to: original.url)
+        try FileManager.default.setAttributes([.modificationDate: try #require(modified)], ofItemAtPath: original.url.path)
+        let changed = try VideoProjectSourceBinding.Source.capture(original.url)
+        #expect(changed.sha256 != original.sha256)
+        #expect(!original.sameContent(as: changed))
+        #expect(throws: PageWorkspace.WorkspaceError.self) { try original.validate() }
+        #expect(throws: PageWorkspace.WorkspaceError.self) { try original.validateIdentity() }
+    }
+
+    @Test @MainActor
+    func actualTimestampOnlyChangeKeepsObservedBindingAndImportWorkflow() async throws {
+        _ = NSApplication.shared
+        let f = try folder(); defer { try? FileManager.default.removeItem(at: f) }
+        let authored = fixtureRoot.appendingPathComponent("gap0-vfr.mov")
+        let original = try Data(contentsOf: authored), source = f.appendingPathComponent("touched.mov")
+        try original.write(to: source)
+        let b = try await VideoProjectSourceBinding.observe(url: source), p = try project(b)
+        try touchTimestampsOnly(source)
+        let revalidated = try await b.revalidated()
+        #expect(revalidated.timeline == b.timeline)
+        #expect(b.source.sameContent(as: revalidated.source))
+        #expect(timestamps(revalidated.source) != timestamps(b.source))
+        try p.verify(binding: revalidated)
+        var errors: [String] = []
+        let controller = MainWindowController(loadErrorPresenter: { errors.append($0) })
+        defer { controller.cancelCurrentOperation(); controller.cancelPendingMediaLoad(); controller.close() }
+        controller.openVideoProject(p, media: source)
+        try await wait { !controller.mediaLoadSessionDiagnostics.pending }
+        #expect(errors.isEmpty)
+        let before = try VideoProjectFile.decode(controller.projectData(producerVersion: "test.touch"))
+        try touchTimestampsOnly(source)
+        try controller.doc.validateSourceUnchanged()
+        var result: Result<Void, Error>?
+        try controller.importVideoProjectItems(p) { result = $0 }
+        try await wait { result != nil }
+        try #require(result).get()
+        let saved = try VideoProjectFile.decode(controller.projectData(producerVersion: "test.touch"))
+        #expect(saved.payload.regions.count == before.payload.regions.count + p.payload.regions.count)
+        let sourceAfter = try Data(contentsOf: source); #expect(sourceAfter == original)
+    }
 }

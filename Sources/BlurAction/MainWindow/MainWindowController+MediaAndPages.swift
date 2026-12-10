@@ -35,6 +35,14 @@ extension MainWindowController {
 
     func load(urls: [URL]) {
         guard canLoadFiles, !urls.isEmpty else { return }
+        if urls.contains(where: ProjectFile.isProject) {
+            guard urls.count == 1 else {
+                showError("프로젝트 파일은 한 번에 하나만 열 수 있습니다. 프로젝트 파일 하나만 골라 주세요.")
+                return
+            }
+            openProject(at: urls[0])
+            return
+        }
         if urls.count == 1, urls[0].pathExtension.lowercased() != "pdf" {
             load(url: urls[0], project: nil)
             return
@@ -241,6 +249,98 @@ extension MainWindowController {
         catch { showError(error.localizedDescription) }
     }
 
+    /// Keyboard page turning. Returns false outside multi-page documents so the key keeps its usual meaning.
+    func stepPage(_ step: Int) -> Bool {
+        guard let workspace = pageWorkspace, workspace.pages.count > 1 else { return false }
+        guard !isExporting else { return true }
+        let last = workspace.pages.count - 1
+        let target = step == .min ? 0 : step == .max ? last
+            : min(max(workspace.currentIndex + step, 0), last)
+        goToPage(target)
+        return true
+    }
+
+    func goToPage(_ index: Int) {
+        guard !isExporting, let workspace = pageWorkspace,
+              workspace.pages.indices.contains(index), index != workspace.currentIndex else { return }
+        endGesture()
+        do { try loadWorkspacePage(at: index) }
+        catch { showError(error.localizedDescription) }
+    }
+
+    /// Return in the page field: jumps to that page; out-of-range numbers go to the nearest page.
+    @objc func pageJumpEntered() {
+        let field = mainContainer.pageJumpField
+        let text = field.stringValue.trimmingCharacters(in: .whitespaces)
+        field.stringValue = ""
+        guard let workspace = pageWorkspace, !text.isEmpty else { return }
+        guard text.count <= 6, text.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(text) else {
+            NSSound.beep()
+            workflowHint.stringValue = "쪽 번호는 숫자로 입력하세요. (1–\(workspace.pages.count))"
+            return
+        }
+        goToPage(min(max(number, 1), workspace.pages.count) - 1)
+        window?.makeFirstResponder(canvas)
+    }
+
+    @objc func applyToPagesTapped() {
+        guard !isExporting, let workspace = pageWorkspace, workspace.pages.count > 1 else { return }
+        endGesture()
+        let chosen = layersChosenForOtherPages()
+        guard !pairs.isEmpty || !annotations.isEmpty else {
+            NSSound.beep()
+            workflowHint.stringValue = "먼저 이 쪽에 가림이나 그림을 만든 뒤 다른 쪽에 추가하세요."
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = chosen.map { "선택한 \($0.count)개를 어느 쪽에 추가할까요?" } ?? "이 쪽의 작업 전체를 어느 쪽에 추가할까요?"
+        alert.informativeText = "쪽 번호를 쉼표로 나눠 적습니다. 예: 1-5, 8, 12 · 홀수 · 짝수 · 전체\n같은 위치에 더하며, 그 쪽에 이미 있는 작업은 그대로 둡니다. 지금은 \(workspace.currentIndex + 1)쪽이고 문서는 \(workspace.pages.count)쪽입니다."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = "예: 1-5, 8, 12"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "추가")
+        alert.addButton(withTitle: "취소")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        applyChosenLayers(toPagesText: field.stringValue)
+    }
+
+    /// Selected layers with their whole groups, or nil when nothing is selected (= the whole page).
+    private func layersChosenForOtherPages() -> Set<UUID>? {
+        var ids = Set(multiSelection)
+        if let current = currentSelectionID { ids.insert(current) }
+        guard !ids.isEmpty else { return nil }
+        let groups = Set(ids.compactMap { groupIDOfItem($0) })
+        ids.formUnion(pairs.filter { $0.effect.groupID.map(groups.contains) ?? false }.map(\.shape.id))
+        ids.formUnion(annotations.filter { $0.groupID.map(groups.contains) ?? false }.map(\.id))
+        return ids
+    }
+
+    /// Adds the selected layers (or the whole page) to the pages written as "1-5, 8".
+    /// Existing work on those pages stays, and each changed page can undo the addition.
+    @discardableResult
+    func applyChosenLayers(toPagesText text: String) -> Bool {
+        guard !isExporting, let workspace = pageWorkspace, workspace.pages.count > 1 else { return false }
+        let targets: [Int]
+        do { targets = try PageWorkspace.parsePageSelection(text, pageCount: workspace.pages.count) }
+        catch { showError(error.localizedDescription); return false }
+        endGesture()
+        let chosen = layersChosenForOtherPages()
+        saveCurrentWorkspacePage()
+        guard var updated = pageWorkspace else { return false }
+        let result = updated.appendLayers(chosen, from: updated.currentIndex, to: targets)
+        pageWorkspace = updated
+        guard result.pages > 0 else {
+            workflowHint.stringValue = result.layers == 0
+                ? "추가할 가림이나 그림이 없습니다."
+                : "추가할 쪽이 없습니다. 지금 쪽만 골랐거나, 고른 쪽에 같은 작업이 이미 있습니다."
+            return false
+        }
+        window?.isDocumentEdited = true
+        workflowHint.stringValue = "\(result.layers)개를 \(result.pages)쪽에 추가했습니다. 그 쪽에서 ⌘Z로 되돌릴 수 있습니다."
+        return true
+    }
+
     @objc func copyCurrentPageToAll() {
         guard !isExporting, let workspace = pageWorkspace, workspace.pages.count > 1 else { return }
         endGesture()
@@ -296,7 +396,7 @@ extension MainWindowController {
         mainContainer.playPauseButton.isHidden = doc.hasImage
         mainContainer.slider.isHidden = doc.hasImage
         mainContainer.timeLabel.stringValue = doc.hasImage ? (doc.url?.pathExtension.lowercased() == "gif" ? "GIF · 첫 프레임만 편집" : "이미지 · 정적 편집") : "00:00.00 / \(format(doc.duration))"
-        imageFormatPopup.isHidden = !doc.hasImage || pageWorkspace != nil
+        refreshOutputFormatChoices()
         if doc.hasImage {
             mainContainer.playerLayer.isHidden = true
             liveBlur.sourceCGImage = doc.currentCGImage
@@ -342,16 +442,17 @@ extension MainWindowController {
             mainContainer.previousPageButton.isEnabled = workspace.currentIndex > 0
             mainContainer.nextPageButton.isEnabled = workspace.currentIndex + 1 < workspace.pages.count
             copyToAllPagesButton.isHidden = workspace.pages.count < 2
+            applyToPagesButton.isHidden = workspace.pages.count < 2
+            mainContainer.pageJumpField.isHidden = workspace.pages.count < 2
+            mainContainer.pageJumpField.stringValue = ""
             mainContainer.timeLabel.isHidden = true
             sourceInfoLabel.stringValue += " · \(workspace.currentIndex + 1)/\(workspace.pages.count)쪽"
             qualityTitle.stringValue = "문서 출력"
-            qualityPopup.isHidden = true
-            qualityInfoLabel.stringValue = workspace.hasImageSources
-                ? "새 PDF와 이미지별 PNG를 함께 만듭니다. 민감 정보는 단색·경계 0으로 가리세요."
-                : "새 PDF를 만듭니다. 민감 정보는 단색·경계 0으로 가리세요."
+            refreshQualityInfo()
         } else {
             mainContainer.pageControls.isHidden = true
             copyToAllPagesButton.isHidden = true
+            applyToPagesButton.isHidden = true
             mainContainer.timeLabel.isHidden = false
             qualityTitle.stringValue = "내보내기 화질"
             qualityPopup.isHidden = false
@@ -407,11 +508,23 @@ extension MainWindowController {
     }
 
     func refreshQualityInfo() {
-        if doc.hasImage {
+        if let workspace = pageWorkspace {
+            let format = imageFormatPopup.titleOfSelectedItem ?? "PDF"
+            let note = "\n민감 정보는 단색·경계 0으로 가리세요."
+            // Compression only matters for JPEG/HEIC.
+            qualityPopup.isHidden = !["JPEG", "HEIC"].contains(format)
+            if format == "PDF" {
+                let extra = workspace.hasImageSources ? " + 이미지별 PNG" : ""
+                qualityInfoLabel.stringValue = "출력: \(workspace.pages.count)쪽 · 새 PDF\(extra) (페이지를 이미지로 굳힘)" + note
+            } else {
+                let detail = ["PNG", "TIFF"].contains(format) ? "무손실" :
+                    String(format: "압축 품질 %.0f%%", imageCompression * 100)
+                qualityInfoLabel.stringValue = "출력: \(workspace.pages.count)쪽 · 페이지마다 \(format) 한 장 · \(detail) · 새 폴더" + note
+            }
+        } else if doc.hasImage {
             let format = imageFormatPopup.titleOfSelectedItem ?? "PNG"
             let detail = ["PNG", "TIFF"].contains(format) ? "무손실" :
-                String(format: "압축 품질 %.0f%%", (quality == .original ? 1.0 :
-                    quality == .high ? 0.92 : quality == .medium ? 0.75 : 0.5) * 100)
+                String(format: "압축 품질 %.0f%%", imageCompression * 100)
             qualityInfoLabel.stringValue = "출력: \(Int(doc.imageSize.width)) × \(Int(doc.imageSize.height))px · \(format) · \(detail)"
         } else if doc.hasVideo {
             let size = doc.appliedVideoSize

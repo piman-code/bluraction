@@ -617,17 +617,38 @@ struct VideoProjectSourceBinding: @unchecked Sendable {
                 throw primary
             }
         }
+        /// Device, inode and size: the part of `metadata` that identifies the
+        /// file rather than when it was last touched.
+        static func identity(_ metadata: [Int64]) -> ArraySlice<Int64> { metadata.prefix(3) }
+        var identity: ArraySlice<Int64> { Self.identity(metadata) }
+        /// True when `other` is the same file on the same route with the same
+        /// bytes. macOS rewrites mtime/ctime without changing content (screen
+        /// recording post-processing, extended attributes such as last-used
+        /// dates, iCloud, Finder tags), so timestamps alone never count as a
+        /// change; a new inode, a retargeted parent or different bytes still do.
+        func sameContent(as other: Source) -> Bool {
+            url == other.url && canonical.path == other.canonical.path && identity == other.identity
+                && parents == other.parents && aliasParents == other.aliasParents && sha256 == other.sha256
+        }
+        /// Cheap route/identity check. When only the timestamps moved, the
+        /// bytes are hashed again and must still match.
         func validateIdentity() throws {
             var status = stat()
             guard lstat(url.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG,
-                  Self.state(status) == metadata, try Self.parentStates(canonical) == parents,
+                  Self.identity(Self.state(status)) == identity, try Self.parentStates(canonical) == parents,
                   try Self.parentStates(url, allowingAliases: true) == aliasParents,
                   try Self.resolved(url).path == canonical.path else {
                 throw PageWorkspace.WorkspaceError.sourceChanged
             }
+            if Self.state(status) != metadata { try validate() }
         }
-        func validate(cancel: () throws -> Void = {}) throws {
-            guard try Self.capture(url, cancel: cancel) == self else { throw PageWorkspace.WorkspaceError.sourceChanged }
+        /// Re-reads the file and returns the fresh capture, so callers can keep
+        /// the latest timestamps and avoid re-hashing on the next identity check.
+        @discardableResult
+        func validate(cancel: () throws -> Void = {}) throws -> Source {
+            let current = try Self.capture(url, cancel: cancel)
+            guard sameContent(as: current) else { throw PageWorkspace.WorkspaceError.sourceChanged }
+            return current
         }
     }
     struct SourceReadFailure: LocalizedError {
@@ -644,8 +665,8 @@ struct VideoProjectSourceBinding: @unchecked Sendable {
         let timeline = try await VideoAssetTimeline.read(url: url)
         try Task.checkCancellation()
         let after = try await capture(url)
-        guard before == after else { throw PageWorkspace.WorkspaceError.sourceChanged }
-        return .init(source: before, timeline: timeline)
+        guard before.sameContent(as: after) else { throw PageWorkspace.WorkspaceError.sourceChanged }
+        return .init(source: after, timeline: timeline)
     }
     static func capture(_ url: URL) async throws -> Source {
         let task = Task.detached { try Source.capture(url) { try Task.checkCancellation() } }
@@ -653,7 +674,7 @@ struct VideoProjectSourceBinding: @unchecked Sendable {
     }
     func revalidated() async throws -> VideoProjectSourceBinding {
         let next = try await Self.observe(url: source.url)
-        guard next.source == source, next.timeline == timeline else { throw PageWorkspace.WorkspaceError.sourceChanged }
+        guard source.sameContent(as: next.source), next.timeline == timeline else { throw PageWorkspace.WorkspaceError.sourceChanged }
         return next
     }
 }

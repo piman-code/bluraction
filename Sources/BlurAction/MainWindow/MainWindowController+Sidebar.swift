@@ -443,7 +443,11 @@ extension MainWindowController {
             emptyLayersHint.trailingAnchor.constraint(equalTo: scrollContainer.trailingAnchor, constant: -8)
         ])
 
-        for v in [fileTitle, fileLabel, sourceInfoLabel, copyToAllPagesButton] { sidebarHeader.addArrangedSubview(v) }
+        for v in [fileTitle, fileLabel, sourceInfoLabel, copyToAllPagesButton, applyToPagesButton] { sidebarHeader.addArrangedSubview(v) }
+        applyToPagesButton.target = self
+        applyToPagesButton.action = #selector(applyToPagesTapped)
+        applyToPagesButton.isHidden = true
+        applyToPagesButton.toolTip = "선택한 가림·그림(선택이 없으면 이 쪽 전체)을 입력한 쪽의 같은 위치에 더합니다. 그 쪽에 이미 있는 작업은 그대로 둡니다."
         copyToAllPagesButton.target = self
         copyToAllPagesButton.action = #selector(copyCurrentPageToAll)
         copyToAllPagesButton.isHidden = true

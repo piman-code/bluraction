@@ -19,6 +19,7 @@ final class MainContainerViewController: NSViewController {
     let previousPageButton = NSButton(title: "◀ 이전", target: nil, action: nil)
     let nextPageButton = NSButton(title: "다음 ▶", target: nil, action: nil)
     let pageLabel = NSTextField(labelWithString: "1 / 1")
+    let pageJumpField = NSTextField()
 
     var mediaSize: CGSize = .zero {
         didSet { if isViewLoaded { view.needsLayout = true } }
@@ -106,7 +107,17 @@ final class MainContainerViewController: NSViewController {
         pageLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         pageLabel.alignment = .center
         pageLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 70).isActive = true
-        for item in [previousPageButton, pageLabel, nextPageButton] as [NSView] {
+        pageJumpField.placeholderString = "쪽 이동"
+        pageJumpField.alignment = .center
+        pageJumpField.controlSize = .small
+        pageJumpField.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        pageJumpField.identifier = NSUserInterfaceItemIdentifier("pageJumpField")
+        pageJumpField.toolTip = "쪽 번호를 입력하고 Return을 누르면 그 쪽으로 이동합니다. ←/→, Page Up/Down, Home/End로도 넘길 수 있습니다."
+        pageJumpField.setAccessibilityLabel("이동할 쪽 번호")
+        pageJumpField.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        previousPageButton.toolTip = "이전 쪽 (← 또는 Page Up)"
+        nextPageButton.toolTip = "다음 쪽 (→ 또는 Page Down)"
+        for item in [previousPageButton, pageLabel, nextPageButton, pageJumpField] as [NSView] {
             pageControls.addArrangedSubview(item)
         }
         pageControls.isHidden = true

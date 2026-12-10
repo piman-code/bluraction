@@ -59,6 +59,7 @@ final class MainWindowController: NSWindowController {
     let fileLabel = NSTextField(labelWithString: "—")
     let sourceInfoLabel = NSTextField(wrappingLabelWithString: "파일을 열면 원본 정보가 표시됩니다.")
     let copyToAllPagesButton = NSButton(title: "현재 페이지 작업을 모든 페이지에 적용…", target: nil, action: nil)
+    let applyToPagesButton = NSButton(title: "쪽 번호를 골라 가림 추가…", target: nil, action: nil)
     let workflowHint = NSTextField(wrappingLabelWithString: "① 파일 열기·드롭  ② 영역 그리기  ③ 조정  ④ 내보내기")
     let effectTitle = NSTextField(labelWithString: "블러 강도")
     let blurSlider = EditingSlider()
@@ -303,6 +304,8 @@ final class MainWindowController: NSWindowController {
         mainContainer.previousPageButton.action = #selector(previousPageTapped)
         mainContainer.nextPageButton.target = self
         mainContainer.nextPageButton.action = #selector(nextPageTapped)
+        mainContainer.pageJumpField.target = self
+        mainContainer.pageJumpField.action = #selector(pageJumpEntered)
     }
 
     override func windowDidLoad() {
@@ -521,6 +524,7 @@ final class MainWindowController: NSWindowController {
         canvas.canLoadFilesBinding = { [weak self] in self?.canLoadFiles ?? false }
         canvas.addRegionHandler = { [weak self] in self?.addRegion() }
         canvas.playPauseHandler = { [weak self] in self?.togglePlay() }
+        canvas.pageStepHandler = { [weak self] step in self?.stepPage(step) ?? false }
         canvas.deleteSelectedHandler = { [weak self] in self?.deleteSelected() }
         canvas.selectionChange = { [weak self] id in
             if let id, self?.multiSelection.contains(id) == false { self?.multiSelection.removeAll() }
@@ -545,7 +549,7 @@ final class MainWindowController: NSWindowController {
         canvas.creationTimeProvider = { [weak self] in self?.playheadTime }
         canvas.emptyHint = "영상이나 이미지를 끌어다 놓거나 ⌘O로 여세요"
         canvas.hostContainer = mainContainer.aspectFitVideo
-        canvas.onFileLoad = { [weak self] url in self?.load(url: url) }
+        canvas.onFileLoad = { [weak self] url in self?.load(urls: [url]) }
         canvas.onFilesLoad = { [weak self] urls in self?.load(urls: urls) }
         canvas.liveBlurRefreshCallback = { [weak self] in self?.liveBlur.refresh() }
         liveBlur.regionsProvider = { [weak self] in self?.pairs ?? [] }
@@ -609,6 +613,7 @@ final class MainWindowController: NSWindowController {
         types.append(.tiff)
         types.append(.bmp)
         if let gif = UTType("com.compuserve.gif") { types.append(gif) }
+        types.append(ProjectFile.contentType)
         panel.allowedContentTypes = types
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
@@ -653,6 +658,8 @@ final class MainWindowController: NSWindowController {
         mainContainer.previousPageButton.isEnabled = !value && (pageWorkspace?.currentIndex ?? 0) > 0
         mainContainer.nextPageButton.isEnabled = !value && (pageWorkspace.map { $0.currentIndex + 1 < $0.pages.count } ?? false)
         copyToAllPagesButton.isEnabled = !value
+        applyToPagesButton.isEnabled = !value
+        mainContainer.pageJumpField.isEnabled = !value
         refreshEraserControls()
         for control in [rangeStart, rangeEnd, rangeApply, rangeEntire] as [NSControl] {
             control.isEnabled = !value && doc.hasVideo && hasSelection
@@ -671,13 +678,10 @@ final class MainWindowController: NSWindowController {
 
     func exportImage(cgImage: CGImage) {
         guard let original = doc.url else { return }
-        let types: [UTType] = [.png, .jpeg, .heic, .tiff]
-        let type = types[max(0, imageFormatPopup.indexOfSelectedItem)]
+        let type = selectedOutputType == .pdf ? .png : selectedOutputType
         let panel = ImageSavePanel.make(original: original, type: type)
         guard panel.runModal() == .OK, let output = panel.url else { return }
-        let compression: Double
-        switch quality { case .original: compression = 1; case .high: compression = 0.92; case .medium: compression = 0.75; case .low: compression = 0.5 }
-        do { try exportImageSnapshot(cgImage: cgImage, to: output, type: type, compression: compression) }
+        do { try exportImageSnapshot(cgImage: cgImage, to: output, type: type, compression: imageCompression) }
         catch { showError(error.localizedDescription) }
     }
 

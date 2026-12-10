@@ -247,8 +247,28 @@ struct TaskSidebarTests {
         let outputShortcut: NSButton = try view("outputSettingsShortcut", in: session)
         click(outputShortcut)
         let format = try #require(session.descendants.compactMap { $0 as? NSPopUpButton }
-            .first { $0.itemTitles == ["PNG", "JPEG", "HEIC", "TIFF"] })
-        #expect(format.isHiddenOrHasHiddenAncestor, "Multi-page output keeps its PDF and per-image PNG contract")
+            .first { $0.itemTitles == ["PDF", "PNG", "JPEG", "HEIC", "TIFF"] })
+        #expect(!format.isHiddenOrHasHiddenAncestor, "Multi-page output offers PDF or one image per page")
+        #expect(format.titleOfSelectedItem == "PDF")
+        #expect(session.controller.selectedOutputType == .pdf)
+        format.selectItem(withTitle: "JPEG")
+        #expect(format.sendAction(format.action, to: format.target))
+        #expect(session.controller.selectedOutputType == .jpeg)
+        if let folder = ProcessInfo.processInfo.environment["BLURACTION_GUI_CAPTURE_DIR"] {
+            // The sidebar scroll position is not part of a cached window render, so
+            // render the output section itself to show the format and quality menus.
+            let section: NSView = try view("outputSettingsContent", in: session)
+            section.layoutSubtreeIfNeeded()
+            let bitmap = try #require(section.bitmapImageRepForCachingDisplay(in: section.bounds))
+            section.cacheDisplay(in: section.bounds, to: bitmap)
+            let bytes = try #require(bitmap.representation(using: .png, properties: [:]))
+            let destination = URL(fileURLWithPath: folder, isDirectory: true)
+                .appendingPathComponent("task-sidebar-multipage-output-section-\(UUID()).png")
+            try bytes.write(to: destination, options: .withoutOverwriting)
+            print("Native task sidebar capture: \(destination.path)")
+        }
+        format.selectItem(withTitle: "PDF")
+        #expect(format.sendAction(format.action, to: format.target))
         let destination = session.directory.appendingPathComponent("task-sidebar.bluraction")
         try session.controller.saveWorkspaceProject(to: destination)
         let savedBytes = try Data(contentsOf: destination)

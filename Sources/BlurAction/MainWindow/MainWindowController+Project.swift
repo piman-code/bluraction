@@ -203,6 +203,13 @@ extension MainWindowController {
         panel.allowedContentTypes = [ProjectFile.contentType]
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        openProject(at: url)
+    }
+
+    /// Opens a saved project of any version. Shared by the project panel, the ordinary
+    /// open panel, dropping the file on the window and opening it from Finder.
+    func openProject(at url: URL) {
+        guard !isExporting else { return }
         do {
             let data = try VideoProjectFile.read(at: url)
             switch try VideoProjectFile.version(of: data) {

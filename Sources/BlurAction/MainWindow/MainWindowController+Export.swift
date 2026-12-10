@@ -8,6 +8,43 @@ import Darwin
 // MainWindowController: 영상 내보내기.
 
 extension MainWindowController {
+    static let singleImageFormats = ["PNG", "JPEG", "HEIC", "TIFF"]
+    static let workspaceFormats = ["PDF"] + singleImageFormats
+
+    /// Output type chosen in the format menu; PDF only exists for multi-page documents.
+    var selectedOutputType: UTType {
+        switch imageFormatPopup.titleOfSelectedItem {
+        case "PDF": return .pdf
+        case "JPEG": return .jpeg
+        case "HEIC": return .heic
+        case "TIFF": return .tiff
+        default: return .png
+        }
+    }
+
+    /// JPEG/HEIC compression for the current quality preset; PNG/TIFF ignore it.
+    var imageCompression: Double {
+        switch quality { case .original: return 1; case .high: return 0.92; case .medium: return 0.75; case .low: return 0.5 }
+    }
+
+    /// Multi-page documents offer PDF plus one-image-per-page formats and start at PDF;
+    /// a single image offers image formats only and keeps an earlier image choice.
+    /// The list is rebuilt only when the document kind changes, so a choice made
+    /// for the open document survives page changes and reloads of the same kind.
+    func refreshOutputFormatChoices() {
+        let titles = pageWorkspace != nil ? Self.workspaceFormats : Self.singleImageFormats
+        if imageFormatPopup.itemTitles != titles {
+            let previous = imageFormatPopup.titleOfSelectedItem
+            imageFormatPopup.removeAllItems()
+            imageFormatPopup.addItems(withTitles: titles)
+            if pageWorkspace == nil, let previous, titles.contains(previous) {
+                imageFormatPopup.selectItem(withTitle: previous)
+            }
+        }
+        imageFormatPopup.toolTip = pageWorkspace != nil ? "문서 저장 형식: PDF 한 개 또는 페이지마다 이미지 한 장" : "이미지 저장 형식"
+        imageFormatPopup.isHidden = !doc.hasImage && pageWorkspace == nil
+    }
+
     @objc func exportTapped() {
         guard !isExporting, doc.mediaKind != .none, let input = doc.url else { return }
         do {
@@ -91,6 +128,8 @@ extension MainWindowController {
             showError("블러 영역이나 그리기를 적어도 한 페이지에 추가하세요.")
             return
         }
+        let type = selectedOutputType
+        if type != .pdf { exportWorkspaceImages(workspace, type: type); return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         panel.canCreateDirectories = true
@@ -137,6 +176,62 @@ extension MainWindowController {
                     self.finishWorkspaceExport()
                     let prefix = pdfSaved ? "PDF는 저장됐지만 이미지별 저장이 완료되지 않았습니다. " : ""
                     self.showError(prefix + error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// One image per page (PDF pages included) into a new folder the user names.
+    private func exportWorkspaceImages(_ workspace: PageWorkspace, type: UTType) {
+        let format = imageFormatPopup.titleOfSelectedItem ?? "PNG"
+        let panel = NSSavePanel()
+        panel.title = "페이지별 \(format) 저장 폴더"
+        panel.message = "새 폴더를 만들고 \(workspace.pages.count)쪽을 한 장씩 \(format)으로 저장합니다."
+        panel.prompt = "저장"
+        panel.allowedContentTypes = [.folder]
+        panel.canCreateDirectories = true
+        let stem = URL(fileURLWithPath: workspace.title).deletingPathExtension().lastPathComponent
+        panel.nameFieldStringValue = ImageSavePanel.boundedName(stem: stem, ending: "_blurred_" + format.lowercased())
+        guard panel.runModal() == .OK, let output = panel.url else { return }
+        let compression = imageCompression
+        setExporting(true)
+        let cancellation = PageExportCancellation()
+        pageExportCancellation = cancellation
+        progressIndicator.isIndeterminate = false
+        progressIndicator.doubleValue = 0
+        progressIndicator.isHidden = false
+        cancelButton.isHidden = false
+        progressLabel.stringValue = "\(workspace.pages.count)쪽을 \(format)으로 만드는 중…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let folder = try workspace.exportPageImages(into: output, type: type, quality: compression,
+                    progress: { completed, total in
+                        DispatchQueue.main.async { [weak self] in
+                            self?.progressIndicator.doubleValue = Double(completed) / Double(total) * 100
+                            self?.progressLabel.stringValue = "\(format) \(completed)/\(total)쪽 처리 중…"
+                        }
+                    }, isCancelled: { cancellation.isCancelled })
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.finishWorkspaceExport()
+                    let alert = NSAlert()
+                    alert.messageText = "저장 완료"
+                    alert.informativeText = "\(workspace.pages.count)쪽 → \(folder.lastPathComponent) 폴더 (\(format))"
+                    alert.addButton(withTitle: "Finder에서 보기")
+                    alert.addButton(withTitle: "확인")
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        NSWorkspace.shared.activateFileViewerSelecting([folder])
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.finishWorkspaceExport()
+                    if cancellation.isCancelled {
+                        self.workflowHint.stringValue = "페이지별 이미지 저장을 취소했습니다. 결과 폴더는 만들지 않았습니다."
+                    } else {
+                        self.showError(error.localizedDescription)
+                    }
                 }
             }
         }

@@ -16,6 +16,7 @@ struct ProjectFile: Codable, Equatable {
     static let macEditingVersion = 5
     static let maximumBytes = 20 * 1024 * 1024
     static var contentType: UTType { UTType(filenameExtension: fileExtension) ?? .json }
+    static func isProject(_ url: URL) -> Bool { url.pathExtension.lowercased() == fileExtension }
 
     var version = currentVersion
     /// The media file name when it sits next to the project (keeps usernames out of shared

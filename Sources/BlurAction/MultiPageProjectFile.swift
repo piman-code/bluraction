@@ -116,7 +116,7 @@ struct MultiPageProjectFile: Codable {
             if checkedSources.insert(canonical).inserted {
                 guard bytes <= PageWorkspace.maximumSourceBytes,
                       totalBytes <= PageWorkspace.maximumSourceBytes - bytes else {
-                    throw PageWorkspace.WorkspaceError.resourceLimit
+                    throw PageWorkspace.WorkspaceError.sourcesTooLarge
                 }
                 totalBytes += bytes
             }
@@ -133,7 +133,7 @@ struct MultiPageProjectFile: Codable {
                     throw ProjectFile.ProjectError.invalidContent
                 }
                 guard bytes <= PageWorkspace.maximumPDFBytes else {
-                    throw PageWorkspace.WorkspaceError.resourceLimit
+                    throw PageWorkspace.WorkspaceError.pdfTooLarge
                 }
                 if pdfCache[canonical] == nil { pdfCache[canonical] = PDFDocument(url: url) }
                 guard let pdf = pdfCache[canonical], !pdf.isLocked,
@@ -147,7 +147,7 @@ struct MultiPageProjectFile: Codable {
                 source = .pdf(url, index)
             } else {
                 guard bytes <= PageWorkspace.maximumImageBytes else {
-                    throw PageWorkspace.WorkspaceError.resourceLimit
+                    throw PageWorkspace.WorkspaceError.imageTooLarge
                 }
                 guard DocumentModel.isImage(url: url) else {
                     throw ProjectFile.ProjectError.invalidContent

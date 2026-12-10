@@ -89,7 +89,7 @@ final class DocumentModel: ObservableObject {
         var errorDescription: String? {
             switch self {
             case .imageDecode: return "이미지를 읽을 수 없습니다. 손상되었거나 지원하지 않는 형식입니다."
-            case .imageTooLarge: return "이미지가 너무 큽니다. 한 변은 16,384픽셀, 전체는 24,000,000픽셀(24MP) 이하여야 합니다."
+            case .imageTooLarge: return "이미지가 너무 큽니다. 한 변은 16,384픽셀, 전체는 120,000,000픽셀(120MP) 이하여야 합니다."
             case .noVideo: return "재생할 수 있는 비디오 트랙이 없습니다."
             case .videoTooLarge: return "영상 프레임이 너무 큽니다. 한 변은 16,384픽셀, 전체는 33,177,600픽셀 이하여야 합니다."
             case .videoFirstFrameDecode: return "영상의 첫 프레임을 읽을 수 없습니다. 손상되었거나 지원하지 않는 영상입니다. 기존 작업은 유지됩니다."
@@ -182,9 +182,11 @@ final class DocumentModel: ObservableObject {
     /// resolves a file extension only to a dynamic (non-video) UTType.
     static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
     // A single image passes through decode, orientation, preview and export buffers.
-    // Keep the source below roughly 96 MiB RGBA to leave room for those copies.
+    // 120MP (~480 MB per RGBA copy) admits 48MP phone photos and 60-100MP camera
+    // originals while still bounding those copies. The side limit matches the
+    // Metal texture maximum. The optional CPU HEIC helper keeps its own 24MP cap.
     nonisolated private static let maxImageSide = 16_384
-    nonisolated private static let maxImagePixels = 24_000_000
+    nonisolated private static let maxImagePixels = 120_000_000
     nonisolated private static let maxVideoSide: CGFloat = 16_384
     nonisolated private static let maxVideoPixels: CGFloat = 33_177_600
     nonisolated static func isImage(url: URL) -> Bool {
@@ -271,7 +273,7 @@ final class DocumentModel: ObservableObject {
                 if let captured {
                     do {
                         let observed = try await VideoProjectSourceBinding.observe(url: url)
-                        guard observed.source == captured else { throw PageWorkspace.WorkspaceError.sourceChanged }
+                        guard captured.sameContent(as: observed.source) else { throw PageWorkspace.WorkspaceError.sourceChanged }
                         if let videoProject { try videoProject.verify(binding: observed) }
                         binding = observed
                     } catch {
@@ -288,7 +290,9 @@ final class DocumentModel: ObservableObject {
                 }
                 if let captured {
                     let finalSource = try await VideoProjectSourceBinding.capture(url)
-                    guard finalSource == captured else { throw PageWorkspace.WorkspaceError.sourceChanged }
+                    guard captured.sameContent(as: finalSource) else { throw PageWorkspace.WorkspaceError.sourceChanged }
+                    // Keep the newest timestamps so later identity checks need no re-hash.
+                    if let bound = binding { binding = .init(source: finalSource, timeline: bound.timeline) }
                 }
                 guard let self, self.requestID == id, !Task.isCancelled else { return }
                 try Self.validateVideoDimensions(size: metadata.size, transform: metadata.transform)
@@ -352,7 +356,10 @@ final class DocumentModel: ObservableObject {
         if let url, let sourceSHA256, try PageWorkspace.digest(of: url) != sourceSHA256 {
             throw PageWorkspace.WorkspaceError.sourceChanged
         }
-        if let videoProjectBinding { try videoProjectBinding.source.validate() }
+        if let videoProjectBinding {
+            let refreshed = try videoProjectBinding.source.validate()
+            self.videoProjectBinding = .init(source: refreshed, timeline: videoProjectBinding.timeline)
+        }
     }
 
     func validatedVideoProjectBinding() async throws -> VideoProjectSourceBinding {

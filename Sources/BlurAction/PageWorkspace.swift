@@ -2,6 +2,7 @@ import AppKit
 import CoreImage
 import ImageIO
 import PDFKit
+import UniformTypeIdentifiers
 import Darwin
 import CryptoKit
 
@@ -32,6 +33,7 @@ struct PageWorkspace {
 
     enum WorkspaceError: LocalizedError {
         case invalidInput, tooManyPages, unreadablePDF, oversizedPage, exportFailed, destinationExists, cancelled, resourceLimit, sourceChanged, legacyPDFEditsNeedReview
+        case pdfTooLarge, imageTooLarge, sourcesTooLarge, outputTooLarge
 
         var errorDescription: String? {
             switch self {
@@ -42,7 +44,11 @@ struct PageWorkspace {
             case .exportFailed: return "문서 내보내기에 실패했습니다. 원본은 변경되지 않았습니다."
             case .destinationExists: return "원본이나 기존 파일을 덮어쓸 수 없습니다. 새 이름을 선택하세요."
             case .cancelled: return "문서 내보내기를 취소했습니다."
-            case .resourceLimit: return "문서가 처리 한도를 넘습니다. 입력은 PDF당 512MB, 이미지당 128MB, 출력은 총 5억 화소 이하여야 합니다."
+            case .resourceLimit: return "문서의 총 화소 수가 내보내기 한도(\(PageWorkspace.maximumExportPixels / 100_000_000)억 화소)를 넘습니다. 쪽을 나눠 내보내세요."
+            case .pdfTooLarge: return "PDF 파일이 너무 큽니다. PDF 하나는 512MB까지 열 수 있습니다."
+            case .imageTooLarge: return "이미지 파일이 너무 큽니다. 이미지 하나는 128MB까지 열 수 있습니다."
+            case .sourcesTooLarge: return "연 파일의 합계가 1GB를 넘습니다. 파일을 나눠서 여세요."
+            case .outputTooLarge: return "내보낸 결과가 1GB를 넘습니다. 쪽을 나눠 내보내거나, 이미지로 저장한다면 JPEG·HEIC처럼 압축되는 형식을 고르세요."
             case .sourceChanged: return "원본 파일이 작업 중 변경됐습니다. 파일을 다시 열고 각 페이지의 가림 위치를 확인하세요."
             case .legacyPDFEditsNeedReview: return "이전 버전에서 저장한 PDF의 가림 위치를 다시 확인해야 합니다. 페이지 원점 또는 회전 처리 방식이 바뀌었습니다. 원본 PDF를 새로 열어 가림과 그림을 확인한 뒤 새 프로젝트로 저장하세요. 기존 프로젝트와 원본은 변경되지 않았습니다."
             }
@@ -60,7 +66,10 @@ struct PageWorkspace {
     static let maximumPDFBytes = 512 * 1024 * 1024
     static let maximumImageBytes = 128 * 1024 * 1024
     static let maximumSourceBytes = 1024 * 1024 * 1024
-    static let maximumExportPixels = 500_000_000
+    static let maximumPagePixels = 24_000_000
+    /// Pages are rendered and written one at a time, so the total only has to admit
+    /// every document that can be opened: the page limit times the per-page limit.
+    static let maximumExportPixels = maximumPages * maximumPagePixels
     static let maximumOutputBytes = 1024 * 1024 * 1024
 
     static func open(_ urls: [URL]) throws -> PageWorkspace {
@@ -79,8 +88,8 @@ struct PageWorkspace {
             let sourceKey = url.standardizedFileURL
             let canonical = url.resolvingSymlinksInPath().standardizedFileURL
             if url.pathExtension.lowercased() == "pdf" {
-                guard bytes <= maximumPDFBytes else { throw WorkspaceError.resourceLimit }
-                guard sourceBytes <= maximumSourceBytes - bytes else { throw WorkspaceError.resourceLimit }
+                guard bytes <= maximumPDFBytes else { throw WorkspaceError.pdfTooLarge }
+                guard sourceBytes <= maximumSourceBytes - bytes else { throw WorkspaceError.sourcesTooLarge }
                 sourceBytes += bytes
                 if sourceDigests[sourceKey] == nil {
                     sourceFileStates[sourceKey] = try Self.fileState(of: url)
@@ -93,8 +102,8 @@ struct PageWorkspace {
                 for index in 0..<document.pageCount { pages.append(Page(source: .pdf(url, index))) }
             } else if DocumentModel.isImage(url: url) {
                 guard pages.count < maximumPages else { throw WorkspaceError.tooManyPages }
-                guard bytes <= maximumImageBytes else { throw WorkspaceError.resourceLimit }
-                guard sourceBytes <= maximumSourceBytes - bytes else { throw WorkspaceError.resourceLimit }
+                guard bytes <= maximumImageBytes else { throw WorkspaceError.imageTooLarge }
+                guard sourceBytes <= maximumSourceBytes - bytes else { throw WorkspaceError.sourcesTooLarge }
                 sourceBytes += bytes
                 if sourceDigests[sourceKey] == nil {
                     sourceFileStates[sourceKey] = try Self.fileState(of: url)
@@ -189,9 +198,9 @@ struct PageWorkspace {
             let bounds = Self.displayedPDFBounds(page)
             guard bounds.width.isFinite, bounds.height.isFinite,
                   bounds.width > 0, bounds.height > 0,
-                  bounds.width * bounds.height <= 24_000_000 else { throw WorkspaceError.oversizedPage }
+                  bounds.width * bounds.height <= CGFloat(Self.maximumPagePixels) else { throw WorkspaceError.oversizedPage }
             let scale = min(3, 16_384 / max(bounds.width, bounds.height),
-                            sqrt(24_000_000 / (bounds.width * bounds.height)))
+                            sqrt(CGFloat(Self.maximumPagePixels) / (bounds.width * bounds.height)))
             let width = Int(floor(bounds.width * scale))
             let height = Int(floor(bounds.height * scale))
             guard width > 0, height > 0 else { throw WorkspaceError.oversizedPage }
@@ -297,17 +306,20 @@ struct PageWorkspace {
         do {
             for index in pages.indices {
                 if isCancelled?() == true { throw WorkspaceError.cancelled }
-                let image = try renderedImage(at: index, context: context, pdfCache: &pdfCache)
-                totalPixels += image.width * image.height
-                guard totalPixels <= Self.maximumExportPixels else { throw WorkspaceError.resourceLimit }
-                let size = outputPageSize(at: index, image: image, pdfCache: pdfCache)
-                var mediaBox = CGRect(origin: .zero, size: size)
-                pdf.beginPage(mediaBox: &mediaBox)
-                pdf.draw(image, in: mediaBox)
-                pdf.endPage()
-                pdf.flush()
+                // Drain per page: a long document must not hold every rendered bitmap.
+                try autoreleasepool {
+                    let image = try renderedImage(at: index, context: context, pdfCache: &pdfCache)
+                    totalPixels += image.width * image.height
+                    guard totalPixels <= Self.maximumExportPixels else { throw WorkspaceError.resourceLimit }
+                    let size = outputPageSize(at: index, image: image, pdfCache: pdfCache)
+                    var mediaBox = CGRect(origin: .zero, size: size)
+                    pdf.beginPage(mediaBox: &mediaBox)
+                    pdf.draw(image, in: mediaBox)
+                    pdf.endPage()
+                    pdf.flush()
+                }
                 if let bytes = try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                   bytes > Self.maximumOutputBytes { throw WorkspaceError.resourceLimit }
+                   bytes > Self.maximumOutputBytes { throw WorkspaceError.outputTooLarge }
                 progress?(index + 1, pages.count)
             }
             pdf.closePDF()
@@ -316,7 +328,7 @@ struct PageWorkspace {
             throw error
         }
         guard let bytes = try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              bytes <= Self.maximumOutputBytes else { throw WorkspaceError.resourceLimit }
+              bytes <= Self.maximumOutputBytes else { throw WorkspaceError.outputTooLarge }
         if isCancelled?() == true { throw WorkspaceError.cancelled }
         try validateSourcesUnchanged()
         if isCancelled?() == true { throw WorkspaceError.cancelled }
@@ -329,6 +341,9 @@ struct PageWorkspace {
     var hasImageSources: Bool {
         pages.contains { if case .image = $0.source { return true }; return false }
     }
+
+    /// Image formats a workspace can write one file per page in.
+    static let pageImageTypes: [UTType] = [.png, .jpeg, .heic, .tiff]
 
     /// Creates a new sibling folder; every source image receives a separate lossless PNG.
     /// Existing files and folders are never reused or overwritten.
@@ -352,33 +367,65 @@ struct PageWorkspace {
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
         guard let folder else { throw WorkspaceError.destinationExists }
+        return try exportPageImages(into: folder, type: .png, quality: 1, includePDFPages: false,
+                                    isCancelled: isCancelled)
+    }
+
+    /// Writes one image per page into a folder that must not exist yet. PDF pages are
+    /// rasterized exactly as for PDF export. Everything is staged in a hidden sibling
+    /// folder and published with one no-replace rename, so a cancelled, failed or
+    /// over-limit export leaves no result folder behind.
+    @discardableResult
+    func exportPageImages(into destination: URL, type: UTType, quality: Double, includePDFPages: Bool = true,
+                          progress: ((Int, Int) -> Void)? = nil,
+                          isCancelled: (() -> Bool)? = nil) throws -> URL {
+        guard destination.isFileURL, Self.pageImageTypes.contains(type),
+              let ext = type.preferredFilenameExtension else { throw WorkspaceError.invalidInput }
+        try validateSourcesUnchanged()
+        let parent = destination.deletingLastPathComponent().resolvingSymlinksInPath()
+        let folder = parent.appendingPathComponent(destination.lastPathComponent, isDirectory: true)
+        var status = stat()
+        guard lstat(folder.path, &status) != 0 else { throw WorkspaceError.destinationExists }
+        guard errno == ENOENT else { throw WorkspaceError.exportFailed }
+        let sources = Set(pages.map { $0.source.url.resolvingSymlinksInPath().standardizedFileURL })
+        guard !sources.contains(folder.standardizedFileURL) else { throw WorkspaceError.destinationExists }
+        let selected = pages.indices.filter { index in
+            if case .pdf = pages[index].source { return includePDFPages }
+            return true
+        }
         let staging = parent.appendingPathComponent(".blur-action-images-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: staging) }
+        var pdfCache: [URL: PDFDocument] = [:]
         var totalPixels = 0
         var totalBytes = 0
-        for index in pages.indices {
+        for (done, index) in selected.enumerated() {
             if isCancelled?() == true { throw WorkspaceError.cancelled }
-            guard case .image(let sourceURL) = pages[index].source else { continue }
-            let source = try image(at: index)
-            totalPixels += source.width * source.height
-            guard totalPixels <= Self.maximumExportPixels else { throw WorkspaceError.resourceLimit }
-            let size = CGSize(width: source.width, height: source.height)
-            let pairs = RegionEditing.scaled(pages[index].regions.map { ($0.shape, $0.effect) },
-                                             from: CGSize(width: 1, height: 1), to: size)
-            let drawings = pages[index].drawings.map { $0.scaled(from: CGSize(width: 1, height: 1), to: size) }
+            let sourceURL = pages[index].source.url
             let number = String(format: "%03d", index + 1)
-            let shortName = String(sourceURL.deletingPathExtension().lastPathComponent.prefix(80))
-            let name = ImageSavePanel.boundedName(stem: "\(number)_\(shortName)", ending: "_blurred.png")
+            var shortName = String(sourceURL.deletingPathExtension().lastPathComponent.prefix(80))
+            if case .pdf(_, let pageIndex) = pages[index].source { shortName += "_p\(pageIndex + 1)" }
+            let name = ImageSavePanel.boundedName(stem: "\(number)_\(shortName)", ending: "_blurred." + ext)
             let output = staging.appendingPathComponent(name)
-            try BlurredImageExporter.export(source: source, pairs: pairs, canvasSize: size,
-                                            inputURL: sourceURL, outputURL: output,
-                                            type: .png, quality: 1, annotations: drawings)
+            // Drain per page: a long document must not hold every rendered bitmap.
+            try autoreleasepool {
+                let source = try image(at: index, pdfCache: &pdfCache)
+                totalPixels += source.width * source.height
+                guard totalPixels <= Self.maximumExportPixels else { throw WorkspaceError.resourceLimit }
+                let size = CGSize(width: source.width, height: source.height)
+                let pairs = RegionEditing.scaled(pages[index].regions.map { ($0.shape, $0.effect) },
+                                                 from: CGSize(width: 1, height: 1), to: size)
+                let drawings = pages[index].drawings.map { $0.scaled(from: CGSize(width: 1, height: 1), to: size) }
+                try BlurredImageExporter.export(source: source, pairs: pairs, canvasSize: size,
+                                                inputURL: sourceURL, outputURL: output,
+                                                type: type, quality: quality, annotations: drawings)
+            }
             guard let bytes = try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   totalBytes <= Self.maximumOutputBytes - bytes else {
-                throw WorkspaceError.resourceLimit
+                throw WorkspaceError.outputTooLarge
             }
             totalBytes += bytes
+            progress?(done + 1, selected.count)
         }
         try validateSourcesUnchanged()
         if isCancelled?() == true { throw WorkspaceError.cancelled }
