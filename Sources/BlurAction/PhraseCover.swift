@@ -9,6 +9,8 @@ enum PhraseCover {
         var box: CGRect
         var start: Double
         var end: Double
+        /// Verified matching-character vertices; nil retains the legacy whole-line cover.
+        var evidencePoints: [CGPoint]? = nil
     }
 
     /// Minimum normalized length: one character would match almost everything.
@@ -36,10 +38,9 @@ enum PhraseCover {
         return (phrases, tooShort)
     }
 
-    /// Whether recognized text contains one of the phrases (both normalized).
-    static func matches(_ text: String, phrases: [String]) -> Bool {
-        let normal = normalize(text)
-        return phrases.contains { !$0.isEmpty && normal.contains($0) }
+    /// Whether recognized text contains one of the phrases or patterns (see `PhraseQuery`).
+    static func matches(_ text: String, phrases: PhraseQuery) -> Bool {
+        !phrases.matches(in: text).isEmpty
     }
 
     /// Joins hits from consecutive samples into spans. A hit continues a span when its box overlaps the

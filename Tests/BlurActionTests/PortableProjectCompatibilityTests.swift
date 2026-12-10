@@ -959,6 +959,38 @@ struct PortableProjectCompatibilityTests {
         #expect(throws: PageWorkspace.WorkspaceError.sourceChanged) { try current.image(at: 0) }
     }
 
+    @Test func nextPDFPageOpensAfterMetadataOnlyChange() throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source.pdf")
+        var box = CGRect(x: 0, y: 0, width: 60, height: 40)
+        let pdf = try #require(CGContext(source as CFURL, mediaBox: &box, nil))
+        for _ in 0..<2 {
+            pdf.beginPDFPage(nil)
+            pdf.setFillColor(CGColor(gray: 1, alpha: 1)); pdf.fill(box)
+            pdf.endPDFPage()
+        }
+        pdf.closePDF()
+        let workspace = try PageWorkspace.open([source])
+        _ = try workspace.image(at: 0)
+        func ctime() throws -> timespec {
+            var status = stat()
+            try #require(lstat(source.path, &status) == 0)
+            return status.st_ctimespec
+        }
+        let before = try ctime()
+        // macOS stamps opened documents with attributes like this one; bytes stay the same.
+        Thread.sleep(forTimeInterval: 0.01)
+        let value = Array("stamp".utf8)
+        #expect(setxattr(source.path, "com.apple.lastuseddate#PS", value, value.count, 0, 0) == 0)
+        let after = try ctime()
+        #expect(before.tv_sec != after.tv_sec || before.tv_nsec != after.tv_nsec)
+        #expect(try workspace.image(at: 1).width > 0)
+
+        try Data("changed source PDF".utf8).write(to: source)
+        #expect(throws: PageWorkspace.WorkspaceError.sourceChanged) { try workspace.image(at: 1) }
+    }
+
     @Test func cachedPDFCannotRenderNextPageAfterOriginalChanges() throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }

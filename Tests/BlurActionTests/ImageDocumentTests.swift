@@ -173,17 +173,60 @@ final class ImageDocumentTests {
     @MainActor
     @Test
     func testPixelCountLimitWithoutAllocatingImage() throws {
-        try DocumentModel.validateImageDimensions(width: 6_000, height: 4_000)
+        // 48MP phone photos (8064x6048) and 102MP medium-format originals open.
+        try DocumentModel.validateImageDimensions(width: 8_064, height: 6_048)
+        try DocumentModel.validateImageDimensions(width: 11_648, height: 8_736)
+        try DocumentModel.validateImageDimensions(width: 12_000, height: 10_000)
         var rejected = false
         do {
-            try DocumentModel.validateImageDimensions(width: 6_001, height: 4_000)
+            try DocumentModel.validateImageDimensions(width: 12_001, height: 10_000)
         } catch DocumentModel.LoadError.imageTooLarge {
             rejected = true
         }
         #expect(rejected)
         // The user-facing message must state the limits actually enforced above.
         let message = DocumentModel.LoadError.imageTooLarge.localizedDescription
-        #expect(message.contains("16,384") && message.contains("24,000,000"))
+        #expect(message.contains("16,384") && message.contains("120,000,000"))
+    }
+
+    /// A real 48MP photo-sized file (above the former 24MP cap) opens and exports at full size.
+    @MainActor
+    @Test
+    func test48MPImageOpensAndExportsAtFullResolution() throws {
+        let width = 8_064, height = 6_048
+        let dir = try directory()
+        let input = dir.appendingPathComponent("large.jpg")
+        let context = try #require(CGContext(data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width / 2, height: height / 2))
+        let synthetic = try #require(context.makeImage())
+        let destination = try #require(CGImageDestinationCreateWithURL(input as CFURL,
+            UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, synthetic, nil)
+        #expect(CGImageDestinationFinalize(destination))
+
+        let model = DocumentModel()
+        model.load(url: input)
+        #expect(model.errorMessage == nil)
+        #expect(model.hasImage)
+        #expect(model.imageSize == CGSize(width: width, height: height))
+        let source = try #require(model.currentCGImage)
+
+        let output = dir.appendingPathComponent("blurred.jpg")
+        let shape = RegionShape.rectangle(id: UUID(), origin: .zero,
+                                          size: CGSize(width: 2_000, height: 2_000))
+        try BlurredImageExporter.export(source: source,
+            pairs: [(shape, RegionEffect(blurRadius: 20, featherRadius: 0))],
+            canvasSize: CGSize(width: width, height: height), inputURL: input,
+            outputURL: output, type: .jpeg, quality: 0.8)
+        let encoded = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(encoded, 0, nil) as? [CFString: Any])
+        #expect(properties[kCGImagePropertyPixelWidth] as? Int == width)
+        #expect(properties[kCGImagePropertyPixelHeight] as? Int == height)
     }
 
     @MainActor

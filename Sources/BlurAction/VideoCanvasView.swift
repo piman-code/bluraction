@@ -77,6 +77,9 @@ final class VideoCanvasView: NSView {
     var addRegionHandler: (() -> Void)?
     var deleteSelectedHandler: (() -> Void)?
     var playPauseHandler: (() -> Void)?
+    /// Multi-page documents: -1/+1 for the neighbouring page, `Int.min`/`Int.max` for the
+    /// first/last. Returns false when there is no page to turn, so the key keeps its usual meaning.
+    var pageStepHandler: ((Int) -> Bool)?
     var selectionChange: ((UUID?) -> Void)?
     var regionDoubleClickHandler: ((UUID) -> Void)?
     /// 키프레임 자동 기록 모드 (▶ 누르면 true). true면 drag 중 30Hz로 키프레임 추가.
@@ -1094,8 +1097,26 @@ final class VideoCanvasView: NSView {
         itemsErased?([], [id], false)
     }
 
+    /// Page Up/Down and Home/End always turn pages. Plain ←/→ turn pages only while
+    /// nothing is selected or being drawn; otherwise they nudge the selection.
+    private func pageStep(for event: NSEvent) -> Int? {
+        switch event.keyCode {
+        case 116: return -1
+        case 121: return 1
+        case 115: return .min
+        case 119: return .max
+        case 123, 124:
+            guard selectedID == nil, liveAnnotationSelectionID == nil, polygonBuffer.isEmpty,
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return nil }
+            return event.keyCode == 123 ? -1 : 1
+        default: return nil
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
         guard isEditable else { super.keyDown(with: event); return }
+        // Before `editingBegan`: turning a page must not open an undo gesture on the old page.
+        if let step = pageStep(for: event), pageStepHandler?(step) == true { return }
         editingBegan?()
         defer {
             editingEnded?()
@@ -1378,6 +1399,12 @@ final class VideoCanvasView: NSView {
             dropLog.notice("file-count-invalid")
             return nil
         }
+        // One saved project may be dropped on its own; it is not media, so it stays
+        // out of `isSupportedDropFile` (which also decides whether a source needs relinking).
+        if urls.count == 1, ProjectFile.isProject(urls[0]),
+           let values = try? urls[0].resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+           values.isRegularFile == true, values.isSymbolicLink != true,
+           FileManager.default.isReadableFile(atPath: urls[0].path) { return urls }
         guard urls.allSatisfy(isSupportedDropFile),
               urls.count == 1 || urls.allSatisfy({ $0.pathExtension.lowercased() == "pdf" ||
                   DocumentModel.isImage(url: $0) }) else {

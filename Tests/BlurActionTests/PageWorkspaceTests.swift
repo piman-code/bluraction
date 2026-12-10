@@ -80,6 +80,88 @@ struct PageWorkspaceTests {
         #expect(try Data(contentsOf: second) == before[1])
     }
 
+    private func twoPagePDF(at url: URL) throws {
+        var box = CGRect(x: 0, y: 0, width: 160, height: 120)
+        let writer = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
+        for gray in [CGFloat(1), CGFloat(0.9)] {
+            writer.beginPage(mediaBox: &box)
+            writer.setFillColor(CGColor(red: gray, green: gray, blue: gray, alpha: 1))
+            writer.fill(box)
+            writer.endPage()
+        }
+        writer.closePDF()
+    }
+
+    private func solidCover() -> ProjectFile.Region {
+        var effect = RegionEffect()
+        effect.style = .solid
+        effect.featherRadius = 0
+        return ProjectFile.Region(shape: .rectangle(id: UUID(), origin: CGPoint(x: 0.1, y: 0.1),
+                                                    size: CGSize(width: 0.4, height: 0.4)), effect: effect)
+    }
+
+    @Test(arguments: [UTType.png, .jpeg, .heic, .tiff])
+    func pdfAndImagePagesExportAsSelectedImageFormatIntoNewFolder(type: UTType) throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pdf = dir.appendingPathComponent("contract.pdf")
+        let photo = dir.appendingPathComponent("photo.png")
+        try twoPagePDF(at: pdf)
+        try image(at: photo, color: .init(red: 1, green: 1, blue: 1, alpha: 1))
+        let originals = try [pdf, photo].map { try Data(contentsOf: $0) }
+        var workspace = try PageWorkspace.open([pdf, photo])
+        #expect(workspace.pages.count == 3)
+        workspace.pages[0].regions = [solidCover()]
+        workspace.pages[2].regions = [solidCover()]
+        let ext = try #require(type.preferredFilenameExtension)
+        let target = dir.appendingPathComponent("contract_blurred_\(ext)")
+        var steps: [Int] = []
+        let folder = try workspace.exportPageImages(into: target, type: type, quality: 0.92,
+                                                    progress: { done, total in #expect(total == 3); steps.append(done) })
+        #expect(steps == [1, 2, 3])
+        #expect(folder.lastPathComponent == target.lastPathComponent)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        #expect(names == ["001_contract_p1_blurred.\(ext)", "002_contract_p2_blurred.\(ext)", "003_photo_blurred.\(ext)"])
+        for name in names {
+            let url = folder.appendingPathComponent(name)
+            let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+            #expect(CGImageSourceGetType(source) as String? == type.identifier)
+            let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            #expect(decoded.width > 0 && decoded.height > 0)
+        }
+        // The covered photo is black inside the cover and white outside it.
+        let coveredPhoto = folder.appendingPathComponent(names[2])
+        #expect(try redPixel(in: coveredPhoto, x: 20, y: 40) < 40)
+        #expect(try redPixel(in: coveredPhoto, x: 70, y: 5) > 200)
+        // Never reuse or overwrite an existing folder.
+        #expect(throws: PageWorkspace.WorkspaceError.destinationExists) {
+            try workspace.exportPageImages(into: target, type: type, quality: 0.92)
+        }
+        #expect(try [pdf, photo].map { try Data(contentsOf: $0) } == originals)
+        #expect(!(try FileManager.default.contentsOfDirectory(atPath: dir.path)).contains { $0.hasPrefix(".blur-action-images-") })
+    }
+
+    @Test
+    func cancelledPageImageExportPublishesNoFolder() throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pdf = dir.appendingPathComponent("pages.pdf")
+        try twoPagePDF(at: pdf)
+        var workspace = try PageWorkspace.open([pdf])
+        workspace.pages[0].regions = [solidCover()]
+        let namesBefore = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path))
+        var checks = 0
+        #expect(throws: PageWorkspace.WorkspaceError.cancelled) {
+            try workspace.exportPageImages(into: dir.appendingPathComponent("pages_blurred_png"), type: .png, quality: 1,
+                                           isCancelled: { checks += 1; return checks > 1 })
+        }
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: dir.path)) == namesBefore,
+                "No result folder or private staging directory may remain")
+        #expect(throws: PageWorkspace.WorkspaceError.invalidInput) {
+            try workspace.exportPageImages(into: dir.appendingPathComponent("as-pdf"), type: .pdf, quality: 1)
+        }
+    }
+
     @Test
     func cancellationAfterLastPDFCheckCannotPublishAndPreservesExistingFiles() throws {
         let dir = try directory()
@@ -499,20 +581,20 @@ struct PageWorkspaceTests {
         #expect(container.canvas.regionsBinding?().count == 0)
         controller.perform(NSSelectorFromString("addRegionTapped"))
         #expect(container.canvas.regionsBinding?().count == 1)
-        container.nextPageButton.performClick(nil)
+        click(container.nextPageButton)
         #expect(container.pageLabel.stringValue == "2 / 2")
         #expect(container.canvas.regionsBinding?().count == 0)
-        container.previousPageButton.performClick(nil)
+        click(container.previousPageButton)
         #expect(container.canvas.regionsBinding?().count == 1)
         controller.perform(NSSelectorFromString("undoTapped"))
         #expect(container.canvas.regionsBinding?().count == 0)
         controller.perform(NSSelectorFromString("addRegionTapped"))
         controller.applyCurrentPageToAll()
-        container.nextPageButton.performClick(nil)
+        click(container.nextPageButton)
         #expect(container.canvas.regionsBinding?().count == 1)
         controller.perform(NSSelectorFromString("addRegionTapped"))
         #expect(container.canvas.regionsBinding?().count == 2)
-        container.previousPageButton.performClick(nil)
+        click(container.previousPageButton)
         #expect(container.canvas.regionsBinding?().count == 1)
     }
 
@@ -554,18 +636,18 @@ struct PageWorkspaceTests {
         #expect(container.pageLabel.stringValue == "1 / 3")
         let pdfWindowSize = try #require(controller.window?.contentView?.bounds.size)
         controller.perform(NSSelectorFromString("addRegionTapped"))
-        container.nextPageButton.performClick(nil)
+        click(container.nextPageButton)
         #expect(container.pageLabel.stringValue == "2 / 3")
         #expect(controller.window?.contentView?.bounds.size == pdfWindowSize)
         #expect(container.canvas.regionsBinding?().isEmpty == true)
-        container.previousPageButton.performClick(nil)
+        click(container.previousPageButton)
         controller.applyCurrentPageToAll()
-        container.nextPageButton.performClick(nil)
+        click(container.nextPageButton)
         #expect(container.canvas.regionsBinding?().count == 1)
         controller.perform(NSSelectorFromString("addRegionTapped"))
         #expect(container.canvas.regionsBinding?().count == 2)
         captureWindow(controller.window, name: "pdf-page-two")
-        container.nextPageButton.performClick(nil)
+        click(container.nextPageButton)
         #expect(container.canvas.regionsBinding?().count == 1)
         let pdfProjectURL = dir.appendingPathComponent("pdf-session.bluraction")
         try controller.saveWorkspaceProject(to: pdfProjectURL)
@@ -578,7 +660,7 @@ struct PageWorkspaceTests {
         let reopenedContainer = try #require(reopenedController.window?.contentViewController as? MainContainerViewController)
         #expect(reopenedContainer.pageLabel.stringValue == "3 / 3")
         #expect(reopenedContainer.canvas.regionsBinding?().count == 1)
-        reopenedContainer.previousPageButton.performClick(nil)
+        click(reopenedContainer.previousPageButton)
         #expect(reopenedContainer.canvas.regionsBinding?().count == 2)
         let pdfResult = dir.appendingPathComponent("pdf-result.pdf")
         try reopenedPDFProject.workspace(relativeTo: pdfProjectURL).exportPDF(to: pdfResult)
@@ -590,7 +672,7 @@ struct PageWorkspaceTests {
         #expect(imageWindowSize.height >= min(760, (NSScreen.main?.visibleFrame.height ?? 760) - 80))
         controller.perform(NSSelectorFromString("addRegionTapped"))
         controller.applyCurrentPageToAll()
-        container.nextPageButton.performClick(nil)
+        click(container.nextPageButton)
         #expect(container.canvas.regionsBinding?().count == 1)
         #expect(controller.window?.contentView?.bounds.size == imageWindowSize)
         captureWindow(controller.window, name: "image-page-two")
@@ -619,5 +701,261 @@ struct PageWorkspaceTests {
         let output = URL(fileURLWithPath: destination, isDirectory: true)
             .appendingPathComponent("\(name)-\(UUID().uuidString).png")
         try? data.write(to: output)
+    }
+
+    @Test
+    func pageSelectionTextBecomesPageIndices() throws {
+        #expect(try PageWorkspace.parsePageSelection("1-3, 8, 2", pageCount: 10) == [0, 1, 2, 7])
+        #expect(try PageWorkspace.parsePageSelection(" 4 ~ 5 ，10", pageCount: 10) == [3, 4, 9])
+        #expect(try PageWorkspace.parsePageSelection("홀수", pageCount: 5) == [0, 2, 4])
+        #expect(try PageWorkspace.parsePageSelection("짝수, 1", pageCount: 5) == [0, 1, 3])
+        #expect(try PageWorkspace.parsePageSelection("전체", pageCount: 3) == [0, 1, 2])
+        #expect(throws: PageWorkspace.PageSelectionError.empty) {
+            try PageWorkspace.parsePageSelection(" , ", pageCount: 5)
+        }
+        #expect(throws: PageWorkspace.PageSelectionError.outOfRange("6", 5)) {
+            try PageWorkspace.parsePageSelection("1, 6", pageCount: 5)
+        }
+        #expect(throws: PageWorkspace.PageSelectionError.outOfRange("0-2", 5)) {
+            try PageWorkspace.parsePageSelection("0-2", pageCount: 5)
+        }
+        for bad in ["5-3", "a", "1-", "-2", "1-2-3", "1.5", "9999999"] {
+            #expect(throws: PageWorkspace.PageSelectionError.invalid(bad)) {
+                try PageWorkspace.parsePageSelection(bad, pageCount: 5)
+            }
+        }
+    }
+
+    /// Every document that opens must also export: the total covers the page limit
+    /// at the per-page render limit. (A 5억 total used to stop A4 PDFs near 110 pages.)
+    @Test
+    func exportPixelBudgetCoversEveryOpenablePage() {
+        #expect(PageWorkspace.maximumExportPixels == PageWorkspace.maximumPages * PageWorkspace.maximumPagePixels)
+        #expect(PageWorkspace.maximumExportPixels >= 200 * 1785 * 2526)
+        for error in [PageWorkspace.WorkspaceError.resourceLimit, .pdfTooLarge, .imageTooLarge,
+                      .sourcesTooLarge, .outputTooLarge] {
+            #expect(error.errorDescription?.isEmpty == false)
+        }
+        #expect(Set([PageWorkspace.WorkspaceError.resourceLimit, .pdfTooLarge, .imageTooLarge,
+                     .sourcesTooLarge, .outputTooLarge].map(\.errorDescription)).count == 5)
+    }
+
+    /// Slow (renders 150 A4 pages at 3x), so it only runs on request:
+    /// `BLURACTION_LONG_EXPORT=1 ./scripts/test.sh --filter PageWorkspaceTests`.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BLURACTION_LONG_EXPORT"] == "1"))
+    func longA4DocumentExportsPastTheFormerPixelBudget() throws {
+        let dir = try directory()
+        let source = dir.appendingPathComponent("long.pdf")
+        var box = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let context = try #require(CGContext(source as CFURL, mediaBox: &box, nil))
+        for page in 0..<150 {
+            context.beginPDFPage(nil)
+            context.setFillColor(CGColor(red: 1, green: CGFloat(page) / 150, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 100, y: 100, width: 200, height: 200))
+            context.endPDFPage()
+        }
+        context.closePDF()
+        var workspace = try PageWorkspace.open([source])
+        #expect(workspace.pages.count == 150)
+        workspace.pages[0].regions = [solidCover()]
+        _ = workspace.appendLayers(nil, from: 0, to: Array(1..<150))
+        let output = dir.appendingPathComponent("long_blurred.pdf")
+        try workspace.exportPDF(to: output)
+        #expect(PDFDocument(url: output)?.pageCount == 150)
+    }
+
+    @Test
+    func appendingLayersKeepsExistingWorkAndCanBeUndonePerPage() throws {
+        let url = URL(fileURLWithPath: "/nonexistent/a.png")
+        var first = solidCover()
+        var second = solidCover()
+        second.shape = .ellipse(id: UUID(), origin: CGPoint(x: 0.5, y: 0.5), size: CGSize(width: 0.2, height: 0.2))
+        let group = UUID()
+        first.effect.groupID = group
+        second.effect.groupID = group
+        let existing = ProjectFile.Region(
+            shape: .rectangle(id: UUID(), origin: CGPoint(x: 0.7, y: 0.1), size: CGSize(width: 0.1, height: 0.1)),
+            effect: RegionEffect())
+        var workspace = PageWorkspace(pages: [
+            .init(source: .image(url), regions: [first, second]),
+            .init(source: .image(url), regions: [existing]),
+            .init(source: .image(url)),
+        ], title: "t")
+
+        let result = workspace.appendLayers(nil, from: 0, to: [0, 1, 2, 2, 9])
+        #expect(result.layers == 2 && result.pages == 2)
+        #expect(workspace.pages[0].regions == [first, second])
+        #expect(workspace.pages[1].regions.count == 3)
+        #expect(workspace.pages[1].regions[0] == existing)
+        let copies = Array(workspace.pages[1].regions.dropFirst())
+        #expect(copies.map(\.shape.boundingRect) == [first, second].map(\.shape.boundingRect))
+        #expect(Set(copies.map(\.shape.id)).isDisjoint(with: [first.shape.id, second.shape.id]))
+        #expect(copies[0].effect.groupID == copies[1].effect.groupID)
+        #expect(copies[0].effect.groupID != nil && copies[0].effect.groupID != group)
+        #expect(workspace.pages[1].undo.count == 1)
+        #expect(workspace.pages[1].undo[0].regions == [existing])
+        #expect(workspace.pages[2].undo.count == 1 && workspace.pages[2].undo[0].regions.isEmpty)
+
+        // The same request again adds nothing and leaves no extra undo step.
+        let again = workspace.appendLayers(nil, from: 0, to: [1, 2])
+        #expect(again.pages == 0)
+        #expect(workspace.pages[1].regions.count == 3 && workspace.pages[1].undo.count == 1)
+
+        // Only the chosen layer is copied.
+        var single = PageWorkspace(pages: [
+            .init(source: .image(url), regions: [first, second]), .init(source: .image(url)),
+        ], title: "t")
+        let one = single.appendLayers([second.shape.id], from: 0, to: [1])
+        #expect(one.layers == 1 && one.pages == 1)
+        #expect(single.pages[1].regions.map(\.shape.boundingRect) == [second.shape.boundingRect])
+    }
+
+    @MainActor
+    @Test
+    func keysAndPageFieldTurnPagesAndChosenLayersReachOtherPages() throws {
+        _ = NSApplication.shared
+        let dir = try directory()
+        let urls = try (0..<4).map { index -> URL in
+            let url = dir.appendingPathComponent("p\(index).png")
+            try image(at: url, color: .init(red: 1, green: 1, blue: 1, alpha: 1))
+            return url
+        }
+        final class Errors { var texts: [String] = [] }
+        let errors = Errors()
+        let controller = MainWindowController(loadErrorPresenter: { errors.texts.append($0) })
+        controller.showWindow(nil)
+        defer { controller.close() }
+        controller.load(urls: urls)
+        let container = try #require(controller.window?.contentViewController as? MainContainerViewController)
+        let canvas = container.canvas
+        func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
+            canvas.keyDown(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: controller.window!.windowNumber,
+                context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)))
+        }
+        let label = container.pageLabel
+        #expect(label.stringValue == "1 / 4")
+        try press(124); #expect(label.stringValue == "2 / 4")
+        try press(123); #expect(label.stringValue == "1 / 4")
+        try press(123); #expect(label.stringValue == "1 / 4")
+        try press(121); #expect(label.stringValue == "2 / 4")
+        try press(119); #expect(label.stringValue == "4 / 4")
+        try press(124); #expect(label.stringValue == "4 / 4")
+        try press(116); #expect(label.stringValue == "3 / 4")
+        try press(115); #expect(label.stringValue == "1 / 4")
+
+        // With a layer selected the arrows nudge it; Page Down still turns the page.
+        controller.perform(NSSelectorFromString("addRegionTapped"))
+        let before = try #require(canvas.regionsBinding?().first?.boundingRect)
+        try press(124)
+        #expect(label.stringValue == "1 / 4")
+        let moved = try #require(canvas.regionsBinding?().first?.boundingRect)
+        #expect(moved.minX > before.minX)
+        try press(121); #expect(label.stringValue == "2 / 4")
+        #expect(canvas.regionsBinding?().count == 0)
+        try press(123); #expect(label.stringValue == "1 / 4")
+        #expect(canvas.regionsBinding?().count == 1)
+        // Turning pages by key leaves the page's undo history exact.
+        controller.perform(NSSelectorFromString("undoTapped"))
+        // (Positions pass through page-normalized coordinates, so compare within rounding.)
+        let undone = try #require(canvas.regionsBinding?().first?.boundingRect)
+        #expect(abs(undone.minX - before.minX) < 0.01 && abs(moved.minX - undone.minX) > 0.5)
+        controller.perform(NSSelectorFromString("redoTapped"))
+
+        // Page field: a number jumps, an out-of-range number goes to the nearest page.
+        container.pageJumpField.stringValue = "3"
+        controller.pageJumpEntered()
+        #expect(label.stringValue == "3 / 4")
+        #expect(container.pageJumpField.stringValue.isEmpty)
+        container.pageJumpField.stringValue = "99"
+        controller.pageJumpEntered()
+        #expect(label.stringValue == "4 / 4")
+        container.pageJumpField.stringValue = "abc"
+        controller.pageJumpEntered()
+        #expect(label.stringValue == "4 / 4")
+        try press(115)
+
+        // Page 3 already has its own cover; adding from page 1 keeps it.
+        try press(119); try press(116)
+        #expect(label.stringValue == "3 / 4")
+        controller.perform(NSSelectorFromString("addRegionTapped"))
+        try press(125, .shift)
+        try press(115)
+        #expect(!controller.applyChosenLayers(toPagesText: "2-9"))
+        #expect(errors.texts.count == 1)
+        #expect(controller.applyChosenLayers(toPagesText: "1, 3-4"))
+        #expect(errors.texts.count == 1)
+        #expect(!controller.applyChosenLayers(toPagesText: "3-4"))
+        try press(121); #expect(canvas.regionsBinding?().count == 0)
+        try press(121); #expect(canvas.regionsBinding?().count == 2)
+        controller.perform(NSSelectorFromString("undoTapped"))
+        #expect(canvas.regionsBinding?().count == 1)
+        try press(121); #expect(canvas.regionsBinding?().count == 1)
+        try press(115); #expect(canvas.regionsBinding?().count == 1)
+
+        // Busy: keys are swallowed and the page stays.
+        controller.setExporting(true)
+        try press(121); #expect(label.stringValue == "1 / 4")
+        #expect(!container.pageJumpField.isEnabled)
+        controller.setExporting(false)
+    }
+
+    /// A saved project opens through the ordinary paths too (Finder, drop, ⌘O), not only 프로젝트 열기….
+    @MainActor
+    @Test
+    func savedProjectOpensThroughOrdinaryFileLoading() throws {
+        _ = NSApplication.shared
+        let dir = try directory()
+        let first = dir.appendingPathComponent("a.png")
+        let second = dir.appendingPathComponent("b.png")
+        try image(at: first, color: .init(red: 1, green: 1, blue: 1, alpha: 1))
+        try image(at: second, color: .init(red: 1, green: 1, blue: 1, alpha: 1))
+        var workspace = try PageWorkspace.open([first, second])
+        workspace.pages[1].regions = [solidCover()]
+        workspace.currentIndex = 1
+        let project = dir.appendingPathComponent("work.bluraction")
+        try MultiPageProjectFile.from(workspace, projectURL: project).encoded().write(to: project)
+        let other = dir.appendingPathComponent("other.bluraction")
+        try FileManager.default.copyItem(at: project, to: other)
+
+        func dropped(_ urls: [URL]) -> [URL]? {
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.writeObjects(urls as [NSURL])
+            return VideoCanvasView.supportedDroppedURLs(from: pasteboard)
+        }
+        #expect(dropped([project]) == [project])
+        #expect(dropped([project, other]) == nil)
+        #expect(dropped([project, first]) == nil)
+        #expect(!VideoCanvasView.isSupportedDropFile(project))
+
+        final class Errors { var texts: [String] = [] }
+        let errors = Errors()
+        let controller = MainWindowController(loadErrorPresenter: { errors.texts.append($0) })
+        controller.showWindow(nil)
+        defer { controller.close() }
+        let container = try #require(controller.window?.contentViewController as? MainContainerViewController)
+        controller.load(urls: [project, first])
+        #expect(errors.texts.count == 1)
+        #expect(container.pageControls.isHidden)
+        controller.load(urls: [project])
+        #expect(errors.texts.count == 1)
+        #expect(container.pageLabel.stringValue == "2 / 2")
+        #expect(container.canvas.regionsBinding?().count == 1)
+        // The canvas drop callback takes the same route.
+        controller.load(urls: [first])
+        container.canvas.onFileLoad?(project)
+        #expect(container.pageLabel.stringValue == "2 / 2")
+        #expect(errors.texts.count == 1)
+    }
+
+    /// Sends the button's action directly. `performClick` spins a nested
+    /// event loop that can end a test run early. Toggle-style
+    /// buttons (checkbox, disclosure, on/off) change state first, as a click would.
+    private func click(_ button: NSButton) {
+        guard button.isEnabled, let action = button.action else { return }
+        if let cell = button.cell as? NSButtonCell, !cell.showsStateBy.isEmpty { button.setNextState() }
+        NSApp.sendAction(action, to: button.target, from: button)
     }
 }
