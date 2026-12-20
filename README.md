@@ -10,7 +10,7 @@ macOS에서 영상·이미지의 원하는 부분을 **블러·모자이크·단
 - [현재 검증 상태](docs/검증-상태.md)
 - [Windows 한국어 사용 안내 초안](docs/Windows-사용-안내.md)
 - [실제 OS 사용자 검수](docs/실제-OS-검수.md)
-- [Mac 후보 설치·복구](docs/Mac-설치와-복구.md)
+- [Mac 설치 안내](docs/Mac-설치와-복구.md)
 
 ## 빌드와 실행
 
@@ -258,8 +258,8 @@ Python `scripts/blur_action.py`는 초기 CLI 실험 도구이며 앱 자체 검
 
 ## 배포 상태
 
-앱은 ad-hoc 서명만 되어 있습니다. 직접 빌드한 Mac에서는 실행되지만, 빌드한 앱을 다른 Mac으로 복사하면 Gatekeeper가 차단합니다(`spctl --assess` 결과 rejected). 다른 사람에게 앱 파일로 배포하려면 Apple Developer ID 서명과 공증(notarization)이 필요합니다. 소스에서 직접 빌드하면 각자의 Mac에서 실행할 수 있습니다.
+Mac 0.9.11(빌드 32) zip을 DevApps(devapps.piman.kr)에서 내려받을 수 있습니다. 앱은 ad-hoc 서명만 되어 있고 Apple Developer ID 서명·공증(notarization)은 없습니다(`spctl --assess` 결과 rejected). 그래서 내려받은 앱을 처음 열 때 macOS가 경고하며, [Mac 설치 안내](docs/Mac-설치와-복구.md)대로 한 번 허용하면 열립니다. 공개용 빌드는 소스 경로를 `.`로 바꾸고 디버그 기호를 빼서 개발자 컴퓨터의 경로가 실행 파일에 남지 않습니다. 소스에서 직접 빌드해도 각자의 Mac에서 실행할 수 있습니다.
 
 ## 라이선스
 
-[MIT License](LICENSE) — 이 저장소의 앱 소스에 적용됩니다. Windows 의존성과 배포 DLL은 각 라이선스를 별도로 따릅니다. 실제 배포 바이너리·코덱 구성, 고지 및 필요한 대응 소스의 검토가 완료되기 전에는 설치 파일을 공개하지 않습니다.
+[MIT License](LICENSE) — 이 저장소의 앱 소스에 적용됩니다. Mac 앱의 HEIC 보조 인코더는 libheif·libde265(LGPL-3.0)와 Kvazaar(BSD-3-Clause)를 고치지 않은 공유 라이브러리로 씁니다. 고지는 앱 안 `Contents/Resources/HEICCPU/licenses/`에 있고, 원본 소스·빌드 설정·교체 방법은 [GitHub Releases](https://github.com/piman-code/bluraction/releases)의 HEIC 소스 자료 zip으로 제공합니다. Windows 의존성과 배포 DLL은 각 라이선스를 별도로 따르며, 그 대응 소스 검토는 아직 끝나지 않았습니다.
