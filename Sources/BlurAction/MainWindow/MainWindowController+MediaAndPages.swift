@@ -344,20 +344,18 @@ extension MainWindowController {
     @objc func copyCurrentPageToAll() {
         guard !isExporting, let workspace = pageWorkspace, workspace.pages.count > 1 else { return }
         endGesture()
-        let chosen = layersChosenForOtherPages()
         saveCurrentWorkspacePage()
-        let count = chosen?.count ?? pageWorkspace?.undistributedLayerIDs(on: workspace.currentIndex).count ?? 0
-        guard count > 0 else {
+        guard let sending = layersForAllPages() else {
             NSSound.beep()
             workflowHint.stringValue = Self.nothingNewForAllPages
             return
         }
         let alert = NSAlert()
-        alert.messageText = chosen == nil
-            ? "이 쪽에서 새로 만든 \(count)개를 모든 페이지에 추가할까요?"
-            : "선택한 \(count)개를 모든 페이지에 추가할까요?"
+        alert.messageText = sending.again
+            ? "이미 적용한 선택 항목 \(sending.ids.count)개를 모든 페이지에 다시 추가할까요?"
+            : "이 쪽에서 새로 만든 \(sending.ids.count)개를 모든 페이지에 추가할까요?"
         alert.informativeText = "같은 위치에 더합니다. 다른 페이지에 이미 있는 작업과 직접 고친 내용은 그대로 둡니다."
-            + (chosen == nil ? " 전에 모든 페이지에 적용한 것은 다시 보내지 않습니다." : "")
+            + (sending.again ? " 똑같은 것이 이미 있는 페이지는 건너뜁니다." : " 전에 모든 페이지에 적용한 것은 다시 보내지 않습니다.")
         alert.addButton(withTitle: "모든 페이지에 추가")
         alert.addButton(withTitle: "취소")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -367,16 +365,28 @@ extension MainWindowController {
     private static let nothingNewForAllPages =
         "모든 페이지에 새로 적용할 작업이 없습니다. 이미 적용한 것을 다시 보내려면 그 항목을 선택한 뒤 누르세요."
 
-    /// Adds the selected layers, or the layers made since the last run, to every other page.
-    /// Other pages keep their own work, and each changed page can undo the addition.
+    /// What "apply to all pages" sends: every layer of this page not sent before, whatever
+    /// is selected (a new layer is selected as soon as it is drawn). With nothing new, the
+    /// selected layers are sent again. Call after `saveCurrentWorkspacePage()`.
+    private func layersForAllPages() -> (ids: Set<UUID>, again: Bool)? {
+        guard let workspace = pageWorkspace else { return nil }
+        let unsent = workspace.undistributedLayerIDs(on: workspace.currentIndex)
+        if !unsent.isEmpty { return (unsent, false) }
+        return layersChosenForOtherPages().map { ($0, true) }
+    }
+
+    /// Adds the layers made since the last run (or, with none, the selected layers again) to
+    /// every other page. Other pages keep their own work, and each changed page can undo the addition.
     @discardableResult
     func applyCurrentPageToAll() -> Bool {
         guard !isExporting, let workspace = pageWorkspace, workspace.pages.count > 1 else { return false }
         endGesture()
-        let chosen = layersChosenForOtherPages()
         saveCurrentWorkspacePage()
-        guard var updated = pageWorkspace else { return false }
-        let result = updated.distributeLayers(chosen, from: updated.currentIndex)
+        guard let sending = layersForAllPages(), var updated = pageWorkspace else {
+            workflowHint.stringValue = Self.nothingNewForAllPages
+            return false
+        }
+        let result = updated.distributeLayers(sending.ids, from: updated.currentIndex)
         pageWorkspace = updated
         guard result.pages > 0 else {
             workflowHint.stringValue = result.layers == 0

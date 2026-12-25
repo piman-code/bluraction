@@ -87,10 +87,11 @@ extension PageWorkspace {
         return copy.removeLayersEverywhere(ids, from: source)
     }
 
-    /// Removes the chosen layers of page `source` from every page: the layers themselves,
-    /// the copies made from them (also after a page moved or restyled its copy) and layers
-    /// with the same geometry and effect. Other work stays, and each changed page gains
-    /// one undo step.
+    /// Removes the chosen layers of page `source` from every page: the layers themselves and
+    /// the copies made from them (also after a page moved or restyled its copy). Copy links
+    /// are not saved, so among layers that came from a project file, equal geometry and
+    /// effect also count as the same layer; layers made in this session are never matched
+    /// that way. Other work stays, and each changed page gains one undo step.
     @discardableResult
     mutating func removeLayersEverywhere(_ ids: Set<UUID>, from source: Int) -> (layers: Int, pages: Int) {
         guard pages.indices.contains(source), !ids.isEmpty else { return (0, 0) }
@@ -98,18 +99,23 @@ extension PageWorkspace {
         let drawings = pages[source].drawings.filter { ids.contains($0.id) }
         guard !regions.isEmpty || !drawings.isEmpty else { return (0, 0) }
         let origins = Set((regions.map(\.shape.id) + drawings.map(\.id)).map(layerOrigin))
-        let sameRegions = regions.map(Self.anonymous)
-        let sameDrawings = drawings.map(Self.anonymous)
+        let reopened = reopenedLayerIDs
+        let sameRegions = regions.filter { reopened.contains($0.shape.id) }
+        let sameDrawings = drawings.filter { reopened.contains($0.id) }
         let links = layerOrigins
         func origin(_ id: UUID) -> UUID { links[id] ?? id }
         var removed = 0, changedPages = 0
         for index in pages.indices {
             let before = Edit(regions: pages[index].regions, drawings: pages[index].drawings)
             pages[index].regions.removeAll {
-                origins.contains(origin($0.shape.id)) || sameRegions.contains(Self.anonymous($0))
+                let region = $0
+                return origins.contains(origin(region.shape.id)) || (reopened.contains(region.shape.id)
+                    && sameRegions.contains { Self.sameLayer($0, region) })
             }
             pages[index].drawings.removeAll {
-                origins.contains(origin($0.id)) || sameDrawings.contains(Self.anonymous($0))
+                let drawing = $0
+                return origins.contains(origin(drawing.id)) || (reopened.contains(drawing.id)
+                    && sameDrawings.contains { Self.sameLayer($0, drawing) })
             }
             let count = before.regions.count - pages[index].regions.count
                 + before.drawings.count - pages[index].drawings.count
@@ -133,22 +139,20 @@ extension PageWorkspace {
         var changedPages = 0
         for index in Set(targets).sorted() where index != source && pages.indices.contains(index) {
             let before = Edit(regions: pages[index].regions, drawings: pages[index].drawings)
-            let existingRegions = before.regions.map(Self.anonymous)
-            let existingDrawings = before.drawings.map(Self.anonymous)
             var groups: [UUID: UUID] = [:]
             func group(_ old: UUID?) -> UUID? {
                 guard let old else { return nil }
                 if groups[old] == nil { groups[old] = UUID() }
                 return groups[old]
             }
-            for region in regions where !existingRegions.contains(Self.anonymous(region)) {
+            for region in regions where !before.regions.contains(where: { Self.sameLayer($0, region) }) {
                 var copy = region
                 copy.shape = region.shape.withID(UUID())
                 copy.effect.groupID = group(region.effect.groupID)
                 pages[index].regions.append(copy)
                 copies[copy.shape.id] = region.shape.id
             }
-            for drawing in drawings where !existingDrawings.contains(Self.anonymous(drawing)) {
+            for drawing in drawings where !before.drawings.contains(where: { Self.sameLayer($0, drawing) }) {
                 var copy = drawing
                 copy.id = UUID()
                 copy.groupID = group(drawing.groupID)
@@ -165,20 +169,47 @@ extension PageWorkspace {
         return (regions.count + drawings.count, changedPages)
     }
 
-    private static let noID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+    /// Page coordinates pass through canvas points and back when a page is shown, which can
+    /// move a value by a rounding step; equal layers are compared within this distance.
+    private static let sameDistance: CGFloat = 1e-6
 
-    private static func anonymous(_ region: ProjectFile.Region) -> ProjectFile.Region {
-        var copy = region
-        copy.shape = region.shape.withID(noID)
-        copy.effect.groupID = nil
-        return copy
+    private static func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= sameDistance }
+    private static func near(_ a: CGPoint, _ b: CGPoint) -> Bool { near(a.x, b.x) && near(a.y, b.y) }
+    private static func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        near(a.minX, b.minX) && near(a.minY, b.minY) && near(a.width, b.width) && near(a.height, b.height)
+    }
+    private static func near(_ a: [RegionKeyframe], _ b: [RegionKeyframe]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { $0.time == $1.time && near($0.rect, $1.rect) }
     }
 
-    private static func anonymous(_ drawing: DrawingAnnotation) -> DrawingAnnotation {
-        var copy = drawing
-        copy.id = noID
-        copy.groupID = nil
-        return copy
+    /// Same geometry and effect, whatever the identity or group.
+    static func sameLayer(_ a: ProjectFile.Region, _ b: ProjectFile.Region) -> Bool {
+        switch (a.shape, b.shape) {
+        case (.rectangle, .rectangle), (.ellipse, .ellipse):
+            guard near(a.shape.boundingRect, b.shape.boundingRect) else { return false }
+        case (.polygon(_, let p), .polygon(_, let q)):
+            guard p.count == q.count, zip(p, q).allSatisfy({ near($0, $1) }) else { return false }
+        default: return false
+        }
+        var x = a.effect, y = b.effect
+        guard near(x.keyframes, y.keyframes), x.erasures.count == y.erasures.count else { return false }
+        x.keyframes = []; y.keyframes = []
+        x.erasures = []; y.erasures = []
+        x.groupID = nil; y.groupID = nil
+        return x == y
+    }
+
+    static func sameLayer(_ a: DrawingAnnotation, _ b: DrawingAnnotation) -> Bool {
+        guard a.points.count == b.points.count, zip(a.points, b.points).allSatisfy({ near($0, $1) }),
+              near(a.lineWidth, b.lineWidth), near(a.keyframes, b.keyframes),
+              a.erasures.count == b.erasures.count else { return false }
+        var x = a, y = b
+        x.id = b.id; x.groupID = nil; y.groupID = nil
+        x.points = []; y.points = []
+        x.lineWidth = 0; y.lineWidth = 0
+        x.keyframes = []; y.keyframes = []
+        x.erasures = []; y.erasures = []
+        return x == y
     }
 }
 

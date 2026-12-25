@@ -69,7 +69,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.9.12</string>
 	<key>CFBundleVersion</key>
-	<string>33</string>
+	<string>34</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.video</string>
 	<key>LSMinimumSystemVersion</key>

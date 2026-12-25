@@ -455,7 +455,7 @@ extension MainWindowController {
         copyToAllPagesButton.target = self
         copyToAllPagesButton.action = #selector(copyCurrentPageToAll)
         copyToAllPagesButton.isHidden = true
-        copyToAllPagesButton.toolTip = "이 쪽에서 새로 만든 가림·그림(선택이 있으면 선택한 것)을 모든 페이지의 같은 위치에 더합니다. 전에 적용한 것은 다시 보내지 않고, 다른 페이지에서 직접 고친 내용은 그대로 둡니다."
+        copyToAllPagesButton.toolTip = "이 쪽에서 새로 만든 가림·그림을 모두 모든 페이지의 같은 위치에 더합니다. 전에 적용한 것은 다시 보내지 않고, 다른 페이지에서 직접 고친 내용은 그대로 둡니다. 새로 만든 것이 없을 때는 선택한 항목을 다시 보냅니다."
         fileLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 290).isActive = true
         let annotationColorRow = NSStackView(views: [annotationColorWell, annotationPickButton, annotationColorPopup])
         annotationColorRow.spacing = 6

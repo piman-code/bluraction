@@ -67,6 +67,9 @@ struct PageWorkspace {
     /// Copy id -> the layer it was first copied from, for removing a layer from every page.
     /// Kept for the session only.
     var layerOrigins: [UUID: UUID] = [:]
+    /// Layers that came from a project file. Their copy links were not saved, so only these
+    /// may be matched to one another by equal geometry and effect.
+    var reopenedLayerIDs: Set<UUID> = []
     static let maximumPages = 200
     static let maximumPDFBytes = 512 * 1024 * 1024
     static let maximumImageBytes = 128 * 1024 * 1024

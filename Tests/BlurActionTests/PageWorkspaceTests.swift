@@ -911,11 +911,25 @@ struct PageWorkspaceTests {
         #expect(workspace.pages[1].regions.map(\.shape.boundingRect) == [own.shape.boundingRect])
         #expect(workspace.removeLayersEverywhere([copyID], from: 3) == (0, 0))
 
-        // Without the session's copy links, equal layers are still found.
-        var reopened = PageWorkspace(pages: [
+        // Layers made in this session are matched by copy link only: an equal cover made
+        // separately on another page stays.
+        var separate = PageWorkspace(pages: [
             .init(source: .image(url), regions: [first]), .init(source: .image(url), regions: [first, own]),
         ], title: "t")
-        reopened.pages[1].regions[0].shape = first.shape.withID(UUID())
+        separate.pages[1].regions[0].shape = first.shape.withID(UUID())
+        #expect(separate.removeLayersEverywhere([first.shape.id], from: 0) == (1, 1))
+        #expect(separate.pages[1].regions.count == 2)
+
+        // A reopened project has no copy links; its equal layers are found, also after the
+        // shown page's coordinates moved by a rounding step.
+        var nudged = first
+        nudged.shape = .rectangle(id: UUID(), origin: CGPoint(x: 0.1 + 1e-12, y: 0.1),
+                                  size: CGSize(width: 0.1, height: 0.1 - 1e-12))
+        var reopened = PageWorkspace(pages: [
+            .init(source: .image(url), regions: [first]), .init(source: .image(url), regions: [nudged, own]),
+        ], title: "t")
+        reopened.reopenedLayerIDs = [first.shape.id, nudged.shape.id, own.shape.id]
+        #expect(reopened.appendLayers(nil, from: 0, to: [1]).pages == 0)
         #expect(reopened.removeLayersEverywhere([first.shape.id], from: 0) == (2, 2))
         #expect(reopened.pages[1].regions == [own])
     }
@@ -978,10 +992,20 @@ struct PageWorkspaceTests {
         let container = try #require(controller.window?.contentViewController as? MainContainerViewController)
         let canvas = container.canvas
         func count() -> Int { canvas.regionsBinding?().count ?? -1 }
+        // A new cover always appears at the same place; nudging tells the covers apart.
+        func addCover(nudges: Int) throws {
+            controller.perform(NSSelectorFromString("addRegionTapped"))
+            for _ in 0..<nudges {
+                canvas.keyDown(with: try #require(NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: controller.window!.windowNumber,
+                    context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 124)))
+            }
+        }
 
-        controller.perform(NSSelectorFromString("addRegionTapped"))
-        controller.goToPage(2); controller.goToPage(0)   // turning pages drops the selection
+        try addCover(nudges: 0)
         #expect(controller.applyCurrentPageToAll())
+        controller.goToPage(2); controller.goToPage(0)   // turning pages drops the selection
         #expect(!controller.applyCurrentPageToAll())
 
         // Page 2: delete the copy and add two covers by hand.
@@ -989,22 +1013,31 @@ struct PageWorkspaceTests {
         #expect(count() == 1)
         controller.perform(NSSelectorFromString("undoTapped"))
         #expect(count() == 0)
-        controller.perform(NSSelectorFromString("addRegionTapped"))
-        controller.perform(NSSelectorFromString("addRegionTapped"))
+        try addCover(nudges: 1)
+        try addCover(nudges: 2)
         #expect(count() == 2)
 
-        // Page 1: one more cover, then apply again. Only that cover travels.
+        // Page 1: two more covers, then apply again. Both travel although only the last
+        // one drawn is selected, and the cover sent before does not.
         controller.goToPage(0)
-        controller.perform(NSSelectorFromString("addRegionTapped"))
-        controller.goToPage(2); controller.goToPage(0)   // turning pages drops the selection
-        #expect(count() == 2)
+        try addCover(nudges: 3)
+        try addCover(nudges: 4)
+        #expect(count() == 3)
         #expect(controller.applyCurrentPageToAll())
         controller.goToPage(1)
-        #expect(count() == 3)
+        #expect(count() == 4)
         controller.perform(NSSelectorFromString("undoTapped"))
         #expect(count() == 2)
         controller.goToPage(2)
-        #expect(count() == 2)
+        #expect(count() == 3)
+        // With nothing new, a selected cover is sent again; pages that hold it are skipped.
+        controller.goToPage(0)
+        canvas.selectRegion(id: try #require(canvas.regionsBinding?().first?.id))
+        #expect(controller.applyCurrentPageToAll())
+        controller.goToPage(1)
+        #expect(count() == 3)
+        controller.goToPage(2)
+        #expect(count() == 3)
     }
 
     @MainActor
