@@ -355,7 +355,7 @@ extension MainWindowController {
             ? "이미 적용한 선택 항목 \(sending.ids.count)개를 모든 페이지에 다시 추가할까요?"
             : "이 쪽에서 새로 만든 \(sending.ids.count)개를 모든 페이지에 추가할까요?"
         alert.informativeText = "같은 위치에 더합니다. 다른 페이지에 이미 있는 작업과 직접 고친 내용은 그대로 둡니다."
-            + (sending.again ? " 똑같은 것이 이미 있는 페이지는 건너뜁니다." : " 전에 모든 페이지에 적용한 것은 다시 보내지 않습니다.")
+            + (sending.again ? " 그 항목을 아직 갖고 있는 페이지는 건너뜁니다." : " 전에 모든 페이지에 적용한 것은 다시 보내지 않습니다.")
         alert.addButton(withTitle: "모든 페이지에 추가")
         alert.addButton(withTitle: "취소")
         guard alert.runModal() == .alertFirstButtonReturn else { return }

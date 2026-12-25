@@ -789,7 +789,8 @@ struct PageWorkspaceTests {
         #expect(workspace.pages[1].regions[0] == existing)
         let copies = Array(workspace.pages[1].regions.dropFirst())
         #expect(copies.map(\.shape.boundingRect) == [first, second].map(\.shape.boundingRect))
-        #expect(Set(copies.map(\.shape.id)).isDisjoint(with: [first.shape.id, second.shape.id]))
+        // A copy keeps its layer's id: the same id on several pages is one layer and its copies.
+        #expect(copies.map(\.shape.id) == [first.shape.id, second.shape.id])
         #expect(copies[0].effect.groupID == copies[1].effect.groupID)
         #expect(copies[0].effect.groupID != nil && copies[0].effect.groupID != group)
         #expect(workspace.pages[1].undo.count == 1)
@@ -932,6 +933,72 @@ struct PageWorkspaceTests {
         #expect(reopened.appendLayers(nil, from: 0, to: [1]).pages == 0)
         #expect(reopened.removeLayersEverywhere([first.shape.id], from: 0) == (2, 2))
         #expect(reopened.pages[1].regions == [own])
+    }
+
+    @Test
+    func copiesShareTheirLayersIDSoASavedProjectKeepsTheLink() throws {
+        let dir = try directory()
+        let urls = try (0..<3).map { index -> URL in
+            let url = dir.appendingPathComponent("s\(index).png")
+            try image(at: url, color: .init(red: 1, green: 1, blue: 1, alpha: 1))
+            return url
+        }
+        func cover(_ x: CGFloat) -> ProjectFile.Region {
+            ProjectFile.Region(shape: .rectangle(id: UUID(), origin: CGPoint(x: x, y: 0.1),
+                                                 size: CGSize(width: 0.1, height: 0.1)), effect: RegionEffect())
+        }
+        let first = cover(0.1)
+        let arrow = DrawingAnnotation(kind: .arrow, points: [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.4, y: 0.4)])
+        var workspace = try PageWorkspace.open(urls)
+        workspace.pages[0].regions = [first]
+        workspace.pages[0].drawings = [arrow]
+        workspace.distributeLayers(nil, from: 0)
+        #expect(workspace.pages.map { $0.regions.map(\.shape.id) } == Array(repeating: [first.shape.id], count: 3))
+        #expect(workspace.pages.map { $0.drawings.map(\.id) } == Array(repeating: [arrow.id], count: 3))
+        // Page 2 moves its copy; page 3 removes its copy of the cover.
+        workspace.pages[1].regions[0].shape = .rectangle(id: first.shape.id, origin: CGPoint(x: 0.6, y: 0.6),
+                                                         size: CGSize(width: 0.2, height: 0.2))
+        workspace.pages[2].regions = []
+
+        // Save and open again: no session memory is left.
+        let projectURL = dir.appendingPathComponent("linked.bluraction")
+        let saved = try MultiPageProjectFile.from(workspace, projectURL: projectURL).encoded()
+        var reopened = try MultiPageProjectFile.decode(saved).workspace(relativeTo: projectURL)
+        #expect(reopened.distributedLayerIDs.isEmpty)
+        // What other pages still hold counts as sent; only new work travels.
+        #expect(reopened.undistributedLayerIDs(on: 0).isEmpty)
+        let second = cover(0.3)
+        reopened.pages[0].regions.append(second)
+        #expect(reopened.undistributedLayerIDs(on: 0) == [second.shape.id])
+        let sent = reopened.distributeLayers(nil, from: 0)
+        #expect(sent.layers == 1 && sent.pages == 2)
+        #expect(reopened.pages[2].regions.map(\.shape.id) == [second.shape.id])
+        // Sending the first cover again reaches only the page that removed it.
+        let again = reopened.distributeLayers([first.shape.id], from: 0)
+        #expect(again.pages == 1 && reopened.pages[1].regions.count == 2 && reopened.pages[2].regions.count == 2)
+        // A cover this session added to one chosen page only is still new for "all pages".
+        let third = cover(0.5)
+        reopened.pages[0].regions.append(third)
+        #expect(reopened.appendLayers([third.shape.id], from: 0, to: [2]).pages == 1)
+        #expect(reopened.undistributedLayerIDs(on: 0) == [third.shape.id])
+        let rest = reopened.distributeLayers(nil, from: 0)
+        #expect(rest.layers == 1 && rest.pages == 1)
+        #expect(reopened.pages.map { $0.regions.filter { $0.shape.id == third.shape.id }.count } == [1, 1, 1])
+        #expect(reopened.removeLayersEverywhere([third.shape.id], from: 0) == (3, 3))
+        // Removing reaches the moved copy by id, and leaves the other layers.
+        let removed = reopened.removeLayersEverywhere([first.shape.id], from: 0)
+        #expect(removed.layers == 3 && removed.pages == 3)
+        #expect(reopened.pages.map { $0.regions.map(\.shape.id) } == Array(repeating: [second.shape.id], count: 3))
+        #expect(reopened.pages.map(\.drawings.count) == [1, 1, 1])
+
+        // In a reopened project, a layer whose copies share its id is matched by id only:
+        // an equal cover with another id on another page stays.
+        var twin = second
+        twin.shape = second.shape.withID(UUID())
+        reopened.pages[2].regions.append(twin)
+        reopened.reopenedLayerIDs.insert(twin.shape.id)
+        #expect(reopened.removeLayersEverywhere([second.shape.id], from: 0) == (3, 3))
+        #expect(reopened.pages[2].regions.map(\.shape.id) == [twin.shape.id])
     }
 
     @MainActor
