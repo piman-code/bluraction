@@ -344,29 +344,87 @@ extension MainWindowController {
     @objc func copyCurrentPageToAll() {
         guard !isExporting, let workspace = pageWorkspace, workspace.pages.count > 1 else { return }
         endGesture()
+        let chosen = layersChosenForOtherPages()
+        saveCurrentWorkspacePage()
+        let count = chosen?.count ?? pageWorkspace?.undistributedLayerIDs(on: workspace.currentIndex).count ?? 0
+        guard count > 0 else {
+            NSSound.beep()
+            workflowHint.stringValue = Self.nothingNewForAllPages
+            return
+        }
         let alert = NSAlert()
-        alert.messageText = "현재 페이지 작업을 모든 페이지에 적용할까요?"
-        alert.informativeText = "다른 페이지에 이미 만든 영역과 그림은 현재 페이지 작업으로 대체됩니다. 이후에는 각 페이지를 따로 고칠 수 있습니다."
-        alert.addButton(withTitle: "모든 페이지에 적용")
+        alert.messageText = chosen == nil
+            ? "이 쪽에서 새로 만든 \(count)개를 모든 페이지에 추가할까요?"
+            : "선택한 \(count)개를 모든 페이지에 추가할까요?"
+        alert.informativeText = "같은 위치에 더합니다. 다른 페이지에 이미 있는 작업과 직접 고친 내용은 그대로 둡니다."
+            + (chosen == nil ? " 전에 모든 페이지에 적용한 것은 다시 보내지 않습니다." : "")
+        alert.addButton(withTitle: "모든 페이지에 추가")
         alert.addButton(withTitle: "취소")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         applyCurrentPageToAll()
     }
 
-    /// Copies normalized layers once; later edits to each page remain independent.
-    func applyCurrentPageToAll() {
-        guard !isExporting, let workspace = pageWorkspace, workspace.pages.count > 1 else { return }
+    private static let nothingNewForAllPages =
+        "모든 페이지에 새로 적용할 작업이 없습니다. 이미 적용한 것을 다시 보내려면 그 항목을 선택한 뒤 누르세요."
+
+    /// Adds the selected layers, or the layers made since the last run, to every other page.
+    /// Other pages keep their own work, and each changed page can undo the addition.
+    @discardableResult
+    func applyCurrentPageToAll() -> Bool {
+        guard !isExporting, let workspace = pageWorkspace, workspace.pages.count > 1 else { return false }
+        endGesture()
+        let chosen = layersChosenForOtherPages()
         saveCurrentWorkspacePage()
-        guard var updated = pageWorkspace else { return }
-        let source = updated.pages[updated.currentIndex]
-        for index in updated.pages.indices where index != updated.currentIndex {
-            updated.pages[index].regions = source.regions
-            updated.pages[index].drawings = source.drawings
-            updated.pages[index].undo = []
-            updated.pages[index].redo = []
-        }
+        guard var updated = pageWorkspace else { return false }
+        let result = updated.distributeLayers(chosen, from: updated.currentIndex)
         pageWorkspace = updated
-        workflowHint.stringValue = "현재 페이지 작업을 \(updated.pages.count)쪽에 적용했습니다. 각 페이지를 따로 수정할 수 있습니다."
+        guard result.pages > 0 else {
+            workflowHint.stringValue = result.layers == 0
+                ? Self.nothingNewForAllPages
+                : "다른 페이지에 같은 작업이 이미 있어 추가하지 않았습니다."
+            return false
+        }
+        window?.isDocumentEdited = true
+        workflowHint.stringValue = "\(result.layers)개를 \(result.pages)쪽에 추가했습니다. 다른 페이지의 기존 작업은 그대로이고, 그 쪽에서 ⌘Z로 되돌릴 수 있습니다."
+        return true
+    }
+
+    @objc func removeFromAllPagesTapped() {
+        guard !isExporting, let workspace = pageWorkspace, workspace.pages.count > 1 else { return }
+        endGesture()
+        guard let chosen = layersChosenForOtherPages() else {
+            NSSound.beep()
+            workflowHint.stringValue = "모든 페이지에서 뺄 가림이나 그림을 먼저 선택하세요."
+            return
+        }
+        saveCurrentWorkspacePage()
+        guard let found = pageWorkspace?.layersEverywhere(matching: chosen, on: workspace.currentIndex),
+              found.layers > 0 else { return }
+        let alert = NSAlert()
+        alert.messageText = "선택한 것과 그 복사본 \(found.layers)개를 \(found.pages)쪽에서 뺄까요?"
+        alert.informativeText = "이 쪽의 선택 항목과, 다른 페이지에 더해진 복사본(옮기거나 고친 것 포함)을 지웁니다. 그 밖의 작업은 그대로 두고, 각 페이지에서 ⌘Z로 되살릴 수 있습니다."
+        alert.addButton(withTitle: "모든 페이지에서 빼기")
+        alert.addButton(withTitle: "취소")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        removeChosenLayersFromAllPages()
+    }
+
+    /// Removes the selected layers and their copies from every page, this one included.
+    /// Each changed page can undo its own removal.
+    @discardableResult
+    func removeChosenLayersFromAllPages() -> Bool {
+        guard !isExporting, let workspace = pageWorkspace, workspace.pages.count > 1 else { return false }
+        endGesture()
+        guard let chosen = layersChosenForOtherPages() else { return false }
+        saveCurrentWorkspacePage()
+        guard var updated = pageWorkspace else { return false }
+        let result = updated.removeLayersEverywhere(chosen, from: updated.currentIndex)
+        guard result.pages > 0 else { return false }
+        pageWorkspace = updated
+        restoreWorkspacePage(updated.pages[updated.currentIndex])
+        window?.isDocumentEdited = true
+        workflowHint.stringValue = "\(result.layers)개를 \(result.pages)쪽에서 뺐습니다. 각 페이지에서 ⌘Z로 되살릴 수 있습니다."
+        return true
     }
 
     private func documentLoaded() {
@@ -443,6 +501,7 @@ extension MainWindowController {
             mainContainer.nextPageButton.isEnabled = workspace.currentIndex + 1 < workspace.pages.count
             copyToAllPagesButton.isHidden = workspace.pages.count < 2
             applyToPagesButton.isHidden = workspace.pages.count < 2
+            removeFromAllPagesButton.isHidden = workspace.pages.count < 2
             mainContainer.pageJumpField.isHidden = workspace.pages.count < 2
             mainContainer.pageJumpField.stringValue = ""
             mainContainer.timeLabel.isHidden = true
@@ -453,6 +512,7 @@ extension MainWindowController {
             mainContainer.pageControls.isHidden = true
             copyToAllPagesButton.isHidden = true
             applyToPagesButton.isHidden = true
+            removeFromAllPagesButton.isHidden = true
             mainContainer.timeLabel.isHidden = false
             qualityTitle.stringValue = "내보내기 화질"
             qualityPopup.isHidden = false

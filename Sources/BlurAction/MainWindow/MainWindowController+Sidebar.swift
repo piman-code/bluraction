@@ -443,14 +443,19 @@ extension MainWindowController {
             emptyLayersHint.trailingAnchor.constraint(equalTo: scrollContainer.trailingAnchor, constant: -8)
         ])
 
-        for v in [fileTitle, fileLabel, sourceInfoLabel, copyToAllPagesButton, applyToPagesButton] { sidebarHeader.addArrangedSubview(v) }
+        for v in [fileTitle, fileLabel, sourceInfoLabel, copyToAllPagesButton, applyToPagesButton, removeFromAllPagesButton] { sidebarHeader.addArrangedSubview(v) }
         applyToPagesButton.target = self
         applyToPagesButton.action = #selector(applyToPagesTapped)
         applyToPagesButton.isHidden = true
         applyToPagesButton.toolTip = "선택한 가림·그림(선택이 없으면 이 쪽 전체)을 입력한 쪽의 같은 위치에 더합니다. 그 쪽에 이미 있는 작업은 그대로 둡니다."
+        removeFromAllPagesButton.target = self
+        removeFromAllPagesButton.action = #selector(removeFromAllPagesTapped)
+        removeFromAllPagesButton.isHidden = true
+        removeFromAllPagesButton.toolTip = "선택한 가림·그림과, 그것을 다른 페이지에 더해 생긴 복사본을 모든 페이지에서 지웁니다. 다른 페이지에서 옮기거나 고친 복사본도 함께 지우고, 그 밖의 작업은 그대로 둡니다."
         copyToAllPagesButton.target = self
         copyToAllPagesButton.action = #selector(copyCurrentPageToAll)
         copyToAllPagesButton.isHidden = true
+        copyToAllPagesButton.toolTip = "이 쪽에서 새로 만든 가림·그림(선택이 있으면 선택한 것)을 모든 페이지의 같은 위치에 더합니다. 전에 적용한 것은 다시 보내지 않고, 다른 페이지에서 직접 고친 내용은 그대로 둡니다."
         fileLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 290).isActive = true
         let annotationColorRow = NSStackView(views: [annotationColorWell, annotationPickButton, annotationColorPopup])
         annotationColorRow.spacing = 6

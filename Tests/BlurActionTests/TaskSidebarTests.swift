@@ -228,7 +228,7 @@ struct TaskSidebarTests {
         let originals = try [pdf, image].map { try Data(contentsOf: $0) }
         session.controller.load(urls: [pdf, image])
         try await waitUntil { session.canvas.isEditable && session.container.pageLabel.stringValue == "1 / 3" }
-        let copy = try button("현재 페이지 작업을 모든 페이지에 적용…", in: session)
+        let copy = try button("새 작업을 모든 페이지에 적용…", in: session)
         #expect(!copy.isHiddenOrHasHiddenAncestor && copy.isEnabled && copy.action != nil && copy.target != nil)
         let cover = try addCover(in: session)
         #expect(session.controller.setCoverDecoration(cover.id, text: "문서 🙂"))

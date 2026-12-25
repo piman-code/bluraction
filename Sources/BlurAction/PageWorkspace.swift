@@ -62,6 +62,11 @@ struct PageWorkspace {
     var sourceIdentities: [URL: URL] = [:]
     /// Metadata captured with the opening baseline, used before returning cached PDF content.
     var sourceFileStates: [URL: [Int64]] = [:]
+    /// Layers already sent by "apply to all pages", and their copies. Kept for the session only.
+    var distributedLayerIDs: Set<UUID> = []
+    /// Copy id -> the layer it was first copied from, for removing a layer from every page.
+    /// Kept for the session only.
+    var layerOrigins: [UUID: UUID] = [:]
     static let maximumPages = 200
     static let maximumPDFBytes = 512 * 1024 * 1024
     static let maximumImageBytes = 128 * 1024 * 1024
