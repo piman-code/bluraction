@@ -259,7 +259,7 @@ Python `scripts/blur_action.py`는 초기 CLI 실험 도구이며 앱 자체 검
 
 ## 배포 상태
 
-Mac 0.9.11(빌드 32) zip을 DevApps(devapps.piman.kr)에서 내려받을 수 있습니다. 앱은 ad-hoc 서명만 되어 있고 Apple Developer ID 서명·공증(notarization)은 없습니다(`spctl --assess` 결과 rejected). 그래서 내려받은 앱을 처음 열 때 macOS가 경고하며, [Mac 설치 안내](docs/Mac-설치와-복구.md)대로 한 번 허용하면 열립니다. 공개용 빌드는 소스 경로를 `.`로 바꾸고 디버그 기호를 빼서 개발자 컴퓨터의 경로가 실행 파일에 남지 않습니다. 소스에서 직접 빌드해도 각자의 Mac에서 실행할 수 있습니다.
+Mac 0.9.12(빌드 34) zip을 [GitHub Releases](https://github.com/piman-code/bluraction/releases)에서 내려받을 수 있습니다. DevApps(devapps.piman.kr)에서도 받을 수 있으나 사이트 판은 Releases보다 늦을 수 있습니다. 앱은 ad-hoc 서명만 되어 있고 Apple Developer ID 서명·공증(notarization)은 없습니다(`spctl --assess` 결과 rejected). 그래서 내려받은 앱을 처음 열 때 macOS가 경고하며, [Mac 설치 안내](docs/Mac-설치와-복구.md)대로 한 번 허용하면 열립니다. 공개용 빌드는 소스 경로를 `.`로 바꾸고 디버그 기호를 빼서 개발자 컴퓨터의 경로가 실행 파일에 남지 않습니다. 소스에서 직접 빌드해도 각자의 Mac에서 실행할 수 있습니다.
 
 ## 라이선스
 
