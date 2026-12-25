@@ -14,8 +14,11 @@ for arg in "$@"; do
     esac
 done
 export CLANG_MODULE_CACHE_PATH="$repo_root/.build/clang-cache"
-swift build --disable-sandbox --cache-path "$repo_root/.build/cache" -c release
-binary_dir="$(swift build --disable-sandbox --cache-path "$repo_root/.build/cache" -c release --show-bin-path)"
+# Keep the developer's home folder out of the shipped binary: map source paths
+# to "." and leave debug stabs (object-file paths) out of the linked app.
+release_flags=(-Xswiftc -file-prefix-map -Xswiftc "$repo_root=." -Xlinker -S)
+swift build --disable-sandbox --cache-path "$repo_root/.build/cache" -c release "${release_flags[@]}"
+binary_dir="$(swift build --disable-sandbox --cache-path "$repo_root/.build/cache" -c release "${release_flags[@]}" --show-bin-path)"
 bundle="$repo_root/.build/BlurAction.app"
 # Preserve the previous candidate before writing a fresh bundle. This also
 # prevents stale helper libraries/Info keys from a different build surviving.

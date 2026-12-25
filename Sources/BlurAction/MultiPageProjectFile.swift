@@ -156,8 +156,9 @@ struct MultiPageProjectFile: Codable {
             }
             return PageWorkspace.Page(source: source, regions: page.regions, drawings: page.drawings)
         }
-        let workspace = PageWorkspace(pages: resolved, currentIndex: currentIndex, title: title,
+        var workspace = PageWorkspace(pages: resolved, currentIndex: currentIndex, title: title,
                                       sourceDigests: sourceDigests, sourceIdentities: sourceIdentities)
+        workspace.reopenedLayerIDs = Set(resolved.flatMap { $0.regions.map(\.shape.id) + $0.drawings.map(\.id) })
         try workspace.validateSourcesUnchanged()
         _ = try workspace.image(at: currentIndex)
         return workspace

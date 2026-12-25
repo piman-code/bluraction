@@ -1,23 +1,72 @@
-# Mac 설치와 복구
+# BlurAction 맥 설치 안내
 
-이 문서는 macOS 14 이상 arm64 후보의 수동 설치 안내다. 새 후보의 실제 깨끗한 Mac 설치·사용자 검수는 아직 완료되지 않았다. 현재 개발 후보는 0.8.0/build19이며 운영 0.7.2/build18을 자동 교체하지 않는다. Intel Mac·다른 OS 버전은 별도 검증 전 지원 완료로 표시하지 않는다.
+BlurAction은 사진·PDF·영상 속 얼굴과 글자를 찾아 블러·모자이크·단색으로 가리는 앱입니다. 모든 처리는 이 Mac 안에서 합니다. 앱 코드에는 인터넷으로 파일을 보내는 기능이 없습니다.
 
-다운로드한 ZIP 또는 DMG의 SHA-256을 제공한 `SHA256SUMS.txt`와 비교한다. DMG와 ZIP에는 같은 앱, MIT 라이선스, 이 안내만 포함한다. 프로젝트와 사용자 원본은 포함하지 않는다. 앱은 현재 로컬 ad-hoc 서명이다. Developer ID 서명·Apple 공증을 완료한 배포물이 아니다. 보안 설정을 끄거나 인증서를 임의로 신뢰시키지 않는다.
+## 필요한 것
 
-1. 기존 BlurAction에서 작업을 새 프로젝트 파일로 저장하고 종료한다. 원본·기존 프로젝트·출력은 앱 폴더와 별도로 보존한다.
-2. 검수 후보는 별도 폴더에 두고 직접 실행할 수 있다. 버전이 표시되는지 확인한다. 기존 `/Applications/BlurAction.app`과 다른 앱이다.
-3. 운영 앱 교체는 해당 후보의 구체적인 설치 승인을 받은 뒤 한다. 기존 앱을 버전과 날짜가 있는 복구 폴더에 보관한 후 새 앱을 `/Applications`로 복사한다. 기존 앱 위에 덮어쓰거나 복구본을 삭제하지 않는다.
-4. 합성 PDF·이미지 묶음을 실제 Finder로 드롭하고 파일 패널로 새 프로젝트 저장·재열기·내보내기를 확인한다. 영상은 길이·오디오·프레임·시간 편집과 추적/취소를 확인한다. 단순 실행만으로 최종 검수 완료가 아니다.
+- Apple Silicon(M1 이상) Mac
+- macOS 14 이상
+- Intel Mac은 지원하지 않습니다.
 
-복구할 때는 작업을 저장하고 새 앱을 종료한다. 새 앱도 별도 폴더에 보관하고 이전 앱을 `/Applications/BlurAction.app`으로 복원한다. 프로젝트와 원본을 삭제하지 않는다. 이전 버전이 새 프로젝트의 기능을 이해한다고 가정하지 말고 별도 이름으로 저장한 이전 프로젝트를 연다.
+## 받은 파일 확인 (선택)
 
-이 작업 위치의 기존 복구본은 `.build/backups/`에 있다. 0.7.1·0.7.0·0.6.0 복구본을 유지한다. 운영 앱은 0.7.2/build18이며 후보 설치·공개 승인 전까지 보존한다.
-
-빌드 후 패키지를 재현하려면 다음을 실행한다. 두 번째 경로는 반드시 존재하지 않는 새 폴더여야 한다. 이 명령은 설치·앱 실행·공증·공개를 하지 않는다.
+다운로드 페이지에 적힌 SHA-256 값과 비교하면 파일이 바뀌지 않았는지 알 수 있습니다. 터미널에서 다음을 실행하고, 나온 값이 페이지의 값과 같은지 봅니다.
 
 ```sh
-./scripts/build_app.sh --build-only --no-install
-bash scripts/package_mac_candidate.sh "$PWD/.build/BlurAction.app" "$PWD/.build/new-mac-package"
+shasum -a 256 ~/Downloads/BlurAction-*-macos-arm64.zip
 ```
 
-프로젝트 저장은 원본 지문과 경로를 기록하며 원본 미디어를 포함하지 않는다. 다른 OS로 가져갈 때 같은 원본 파일을 따로 복사하고 앱의 재연결 절차에서 지문을 확인한다. 원본이 달라졌거나 이전 PDF 기하가 안전하지 않으면 저장된 가림 위치를 자동 적용하지 않는다.
+## 설치
+
+1. 받은 zip을 더블클릭해 압축을 풉니다.
+2. 나온 **BlurAction** 앱을 **응용 프로그램** 폴더로 끌어 옮깁니다.
+3. 응용 프로그램 폴더에서 BlurAction을 엽니다.
+
+## 처음 열 때 "열 수 없습니다" 경고가 나오면
+
+이 앱은 Apple 개발자 인증서(Developer ID) 서명과 Apple 공증을 받지 않았습니다. 그래서 처음 열 때 macOS가 경고를 띄웁니다. 아래 순서대로 한 번만 허용하면 다음부터는 바로 열립니다. 보안 설정을 끄거나 터미널 명령을 쓸 필요는 없습니다.
+
+**macOS 15 이상**
+
+1. 경고 창에서 **완료**를 누릅니다(**휴지통으로 이동**은 누르지 않습니다).
+2. **시스템 설정** › **개인정보 보호 및 보안**으로 갑니다.
+3. 아래쪽 보안 칸에 "BlurAction이(가) 차단되었습니다"가 보이면 **그래도 열기**를 누릅니다.
+4. Mac 암호나 Touch ID로 확인하고, 다시 뜨는 창에서 **그래도 열기**를 누릅니다.
+
+**macOS 14**
+
+1. Finder에서 BlurAction을 **Control-클릭**(또는 오른쪽 클릭)하고 **열기**를 고릅니다.
+2. 뜨는 창에서 **열기**를 누릅니다.
+
+## 새 버전으로 바꾸기
+
+1. 하던 작업을 프로젝트 파일(⌘S)로 저장하고 BlurAction을 종료합니다.
+2. 새 버전 앱을 응용 프로그램 폴더로 옮기고 **대치**를 고릅니다.
+3. 원본 사진·영상과 프로젝트 파일은 앱과 따로 있으므로 그대로 남습니다.
+
+## 지우기
+
+응용 프로그램 폴더의 BlurAction을 휴지통으로 옮깁니다. 프로젝트 파일과 내보낸 파일은 지워지지 않습니다.
+
+## 알아 둘 것
+
+- 여러 쪽 문서를 PDF로 내보내면 각 쪽이 그림으로 저장됩니다. 가린 글자를 되살릴 수 없게 하려는 것이며, 내보낸 PDF에는 검색·복사할 수 있는 글자 층이 없습니다.
+- 프로젝트 파일(`.bluraction`)에는 원본의 경로와 지문만 기록하고 원본 자체는 넣지 않습니다.
+
+## 라이선스와 소스
+
+- BlurAction 앱 소스: MIT 라이선스(`LICENSE.txt`), https://github.com/piman-code/bluraction
+- HEIC 저장 보조 인코더는 libheif·libde265(LGPL-3.0)와 Kvazaar(BSD-3-Clause)를 고치지 않은 채 공유 라이브러리로 씁니다. 각 라이선스 전문은 앱 안 `Contents/Resources/HEICCPU/licenses/`에 있습니다.
+- 이 라이브러리들의 원본 소스, 빌드 설정, 라이브러리를 바꿔 끼우는 방법은 GitHub Release 페이지에서 받을 수 있습니다: https://github.com/piman-code/bluraction/releases
+
+---
+
+## English (short)
+
+BlurAction blurs, pixelates or fills faces and text in photos, PDFs and videos. Everything runs on your Mac; the app has no code that uploads files.
+
+- Requires an Apple Silicon Mac with macOS 14 or later.
+- Unzip, move **BlurAction** to **Applications**, and open it.
+- The app is not signed with an Apple Developer ID and not notarized, so macOS warns on first launch. On macOS 15+, click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**. On macOS 14, Control-click the app and choose **Open**.
+- Multi-page PDF export saves each page as an image, so covered text cannot be recovered and the PDF has no selectable text layer.
+- App source (MIT): https://github.com/piman-code/bluraction. The HEIC fallback encoder uses unmodified libheif and libde265 (LGPL-3.0) and Kvazaar (BSD-3-Clause) as shared libraries; their sources, build settings and relinking notes are on the GitHub Releases page.

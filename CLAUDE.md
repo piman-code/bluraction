@@ -15,6 +15,8 @@ The user-facing docs (README, `docs/`) are in Korean.
 ## Commands
 
 ```bash
+make check                                    # the done-check: check-quick, then verify_mac.py on every suite except HEICCPUExporterTests (opens real windows, slow)
+make check-quick                              # build only + the Python suites; opens no windows
 swift build                                   # debug build
 ./scripts/test.sh                             # all Swift Testing suites in one process (needs ffmpeg for fixtures)
 ./scripts/test.sh --filter AutoFindTrackingLayerListTests              # one suite

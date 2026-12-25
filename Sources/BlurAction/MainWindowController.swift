@@ -58,7 +58,8 @@ final class MainWindowController: NSWindowController {
     let fileTitle = NSTextField(labelWithString: "파일")
     let fileLabel = NSTextField(labelWithString: "—")
     let sourceInfoLabel = NSTextField(wrappingLabelWithString: "파일을 열면 원본 정보가 표시됩니다.")
-    let copyToAllPagesButton = NSButton(title: "현재 페이지 작업을 모든 페이지에 적용…", target: nil, action: nil)
+    let copyToAllPagesButton = NSButton(title: "새 작업을 모든 페이지에 적용…", target: nil, action: nil)
+    let removeFromAllPagesButton = NSButton(title: "선택한 것을 모든 페이지에서 빼기…", target: nil, action: nil)
     let applyToPagesButton = NSButton(title: "쪽 번호를 골라 가림 추가…", target: nil, action: nil)
     let workflowHint = NSTextField(wrappingLabelWithString: "① 파일 열기·드롭  ② 영역 그리기  ③ 조정  ④ 내보내기")
     let effectTitle = NSTextField(labelWithString: "블러 강도")
@@ -659,6 +660,7 @@ final class MainWindowController: NSWindowController {
         mainContainer.nextPageButton.isEnabled = !value && (pageWorkspace.map { $0.currentIndex + 1 < $0.pages.count } ?? false)
         copyToAllPagesButton.isEnabled = !value
         applyToPagesButton.isEnabled = !value
+        removeFromAllPagesButton.isEnabled = !value
         mainContainer.pageJumpField.isEnabled = !value
         refreshEraserControls()
         for control in [rangeStart, rangeEnd, rangeApply, rangeEntire] as [NSControl] {

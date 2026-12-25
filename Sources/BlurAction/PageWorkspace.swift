@@ -62,6 +62,14 @@ struct PageWorkspace {
     var sourceIdentities: [URL: URL] = [:]
     /// Metadata captured with the opening baseline, used before returning cached PDF content.
     var sourceFileStates: [URL: [Int64]] = [:]
+    /// Layers sent by "apply to all pages" in this session. A copy keeps its layer's id, so a
+    /// saved project shows what was sent as long as one copy remains; this set also covers
+    /// a layer whose copies were all removed again.
+    var distributedLayerIDs: Set<UUID> = []
+    /// Layers that came from a project file. For these, another page holding the same id
+    /// means "already sent"; and since 0.9.12 gave copies new ids, only these may be
+    /// matched to one another by equal geometry and effect.
+    var reopenedLayerIDs: Set<UUID> = []
     static let maximumPages = 200
     static let maximumPDFBytes = 512 * 1024 * 1024
     static let maximumImageBytes = 128 * 1024 * 1024

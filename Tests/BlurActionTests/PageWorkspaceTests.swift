@@ -789,7 +789,8 @@ struct PageWorkspaceTests {
         #expect(workspace.pages[1].regions[0] == existing)
         let copies = Array(workspace.pages[1].regions.dropFirst())
         #expect(copies.map(\.shape.boundingRect) == [first, second].map(\.shape.boundingRect))
-        #expect(Set(copies.map(\.shape.id)).isDisjoint(with: [first.shape.id, second.shape.id]))
+        // A copy keeps its layer's id: the same id on several pages is one layer and its copies.
+        #expect(copies.map(\.shape.id) == [first.shape.id, second.shape.id])
         #expect(copies[0].effect.groupID == copies[1].effect.groupID)
         #expect(copies[0].effect.groupID != nil && copies[0].effect.groupID != group)
         #expect(workspace.pages[1].undo.count == 1)
@@ -808,6 +809,302 @@ struct PageWorkspaceTests {
         let one = single.appendLayers([second.shape.id], from: 0, to: [1])
         #expect(one.layers == 1 && one.pages == 1)
         #expect(single.pages[1].regions.map(\.shape.boundingRect) == [second.shape.boundingRect])
+    }
+
+    @Test
+    func applyingToAllPagesSendsOnlyNewLayersAndKeepsManualPageEdits() throws {
+        let url = try directory().appendingPathComponent("p.png")
+        try image(at: url, color: .init(red: 1, green: 1, blue: 1, alpha: 1))
+        func cover(_ x: CGFloat) -> ProjectFile.Region {
+            ProjectFile.Region(shape: .rectangle(id: UUID(), origin: CGPoint(x: x, y: 0.1),
+                                                 size: CGSize(width: 0.1, height: 0.1)), effect: RegionEffect())
+        }
+        let first = cover(0.1)
+        var workspace = PageWorkspace(pages: [
+            .init(source: .image(url), regions: [first]), .init(source: .image(url)), .init(source: .image(url)),
+        ], title: "t")
+        let one = workspace.distributeLayers(nil, from: 0)
+        #expect(one.layers == 1 && one.pages == 2)
+
+        // Manual work on the other pages: page 2 moves its copy, page 3 deletes it.
+        let moved = cover(0.6)
+        workspace.pages[1].regions = [moved]
+        workspace.pages[2].regions = []
+
+        // Nothing new yet: a second run changes no page.
+        #expect(workspace.distributeLayers(nil, from: 0) == (0, 0))
+
+        let second = cover(0.3)
+        workspace.pages[0].regions.append(second)
+        let two = workspace.distributeLayers(nil, from: 0)
+        #expect(two.layers == 1 && two.pages == 2)
+        #expect(workspace.pages[0].regions == [first, second])
+        #expect(workspace.pages[1].regions.map(\.shape.boundingRect) == [moved, second].map(\.shape.boundingRect))
+        #expect(workspace.pages[2].regions.map(\.shape.boundingRect) == [second.shape.boundingRect])
+        #expect(workspace.pages[1].undo.last?.regions == [moved])
+
+        // A copy on another page counts as sent, so applying from that page resends nothing.
+        #expect(workspace.distributeLayers(nil, from: 2) == (0, 0))
+        // Choosing a sent layer sends it again on request.
+        let again = workspace.distributeLayers([first.shape.id], from: 0)
+        #expect(again.layers == 1 && again.pages == 2)
+        #expect(workspace.pages[2].regions.count == 2)
+
+        // Drawings (shapes, arrows, text) follow the same rule as covers.
+        let arrow = DrawingAnnotation(kind: .arrow, points: [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.4, y: 0.4)])
+        workspace.pages[0].drawings = [arrow]
+        #expect(workspace.distributeLayers(nil, from: 0).layers == 1)
+        let own = DrawingAnnotation(kind: .line, points: [CGPoint(x: 0.2, y: 0.8), CGPoint(x: 0.9, y: 0.8)])
+        workspace.pages[1].drawings = [own]
+        let box = DrawingAnnotation(kind: .rectangle, points: [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.7, y: 0.7)])
+        workspace.pages[0].drawings.append(box)
+        let drawn = workspace.distributeLayers(nil, from: 0)
+        #expect(drawn.layers == 1 && drawn.pages == 2)
+        #expect(workspace.pages[1].drawings.map(\.kind) == [.line, .rectangle])
+        #expect(workspace.pages[1].drawings[0] == own)
+        #expect(workspace.pages[2].drawings.map(\.kind) == [.arrow, .rectangle])
+        #expect(workspace.pages[1].regions.count == 3 && workspace.pages[2].regions.count == 2)
+    }
+
+    @Test
+    func removingFromAllPagesTakesTheLayerAndItsCopiesAndKeepsOtherWork() throws {
+        let url = try directory().appendingPathComponent("p.png")
+        try image(at: url, color: .init(red: 1, green: 1, blue: 1, alpha: 1))
+        func cover(_ x: CGFloat) -> ProjectFile.Region {
+            ProjectFile.Region(shape: .rectangle(id: UUID(), origin: CGPoint(x: x, y: 0.1),
+                                                 size: CGSize(width: 0.1, height: 0.1)), effect: RegionEffect())
+        }
+        let first = cover(0.1), second = cover(0.3)
+        let arrow = DrawingAnnotation(kind: .arrow, points: [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.4, y: 0.4)])
+        var workspace = PageWorkspace(pages: [
+            .init(source: .image(url), regions: [first, second], drawings: [arrow]),
+            .init(source: .image(url)), .init(source: .image(url)), .init(source: .image(url)),
+        ], title: "t")
+        workspace.distributeLayers(nil, from: 0)
+
+        // Page 2 moves its copy of the first cover and adds its own; page 3 removed the copy.
+        let own = cover(0.8)
+        if case .rectangle(let id, _, let size) = workspace.pages[1].regions[0].shape {
+            workspace.pages[1].regions[0].shape = .rectangle(id: id, origin: CGPoint(x: 0.6, y: 0.6), size: size)
+        }
+        workspace.pages[1].regions.append(own)
+        workspace.pages[2].regions.removeFirst()
+        let undoBefore = workspace.pages.map(\.undo.count)
+
+        let preview = workspace.layersEverywhere(matching: [first.shape.id, arrow.id], on: 0)
+        #expect(preview.layers == 7 && preview.pages == 4)
+        #expect(workspace.pages[0].regions.count == 2)
+        let result = workspace.removeLayersEverywhere([first.shape.id, arrow.id], from: 0)
+        #expect(result.layers == 7 && result.pages == 4)
+        #expect(workspace.pages[0].regions == [second] && workspace.pages[0].drawings.isEmpty)
+        #expect(workspace.pages[1].regions.map(\.shape.boundingRect)
+                == [second, own].map(\.shape.boundingRect))
+        #expect(workspace.pages[2].regions.map(\.shape.boundingRect) == [second.shape.boundingRect])
+        #expect(workspace.pages[3].regions.count == 1)
+        #expect(workspace.pages.map(\.drawings.count) == [0, 0, 0, 0])
+        #expect(workspace.pages.map(\.undo.count) == undoBefore.map { $0 + 1 })
+        #expect(workspace.pages[1].undo.last?.regions.count == 3)
+
+        // Starting from a copy reaches the original and the other copies too.
+        let copyID = workspace.pages[3].regions[0].shape.id
+        let fromCopy = workspace.removeLayersEverywhere([copyID], from: 3)
+        #expect(fromCopy.layers == 4 && fromCopy.pages == 4)
+        #expect(workspace.pages[1].regions.map(\.shape.boundingRect) == [own.shape.boundingRect])
+        #expect(workspace.removeLayersEverywhere([copyID], from: 3) == (0, 0))
+
+        // Layers made in this session are matched by copy link only: an equal cover made
+        // separately on another page stays.
+        var separate = PageWorkspace(pages: [
+            .init(source: .image(url), regions: [first]), .init(source: .image(url), regions: [first, own]),
+        ], title: "t")
+        separate.pages[1].regions[0].shape = first.shape.withID(UUID())
+        #expect(separate.removeLayersEverywhere([first.shape.id], from: 0) == (1, 1))
+        #expect(separate.pages[1].regions.count == 2)
+
+        // A reopened project has no copy links; its equal layers are found, also after the
+        // shown page's coordinates moved by a rounding step.
+        var nudged = first
+        nudged.shape = .rectangle(id: UUID(), origin: CGPoint(x: 0.1 + 1e-12, y: 0.1),
+                                  size: CGSize(width: 0.1, height: 0.1 - 1e-12))
+        var reopened = PageWorkspace(pages: [
+            .init(source: .image(url), regions: [first]), .init(source: .image(url), regions: [nudged, own]),
+        ], title: "t")
+        reopened.reopenedLayerIDs = [first.shape.id, nudged.shape.id, own.shape.id]
+        #expect(reopened.appendLayers(nil, from: 0, to: [1]).pages == 0)
+        #expect(reopened.removeLayersEverywhere([first.shape.id], from: 0) == (2, 2))
+        #expect(reopened.pages[1].regions == [own])
+    }
+
+    @Test
+    func copiesShareTheirLayersIDSoASavedProjectKeepsTheLink() throws {
+        let dir = try directory()
+        let urls = try (0..<3).map { index -> URL in
+            let url = dir.appendingPathComponent("s\(index).png")
+            try image(at: url, color: .init(red: 1, green: 1, blue: 1, alpha: 1))
+            return url
+        }
+        func cover(_ x: CGFloat) -> ProjectFile.Region {
+            ProjectFile.Region(shape: .rectangle(id: UUID(), origin: CGPoint(x: x, y: 0.1),
+                                                 size: CGSize(width: 0.1, height: 0.1)), effect: RegionEffect())
+        }
+        let first = cover(0.1)
+        let arrow = DrawingAnnotation(kind: .arrow, points: [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.4, y: 0.4)])
+        var workspace = try PageWorkspace.open(urls)
+        workspace.pages[0].regions = [first]
+        workspace.pages[0].drawings = [arrow]
+        workspace.distributeLayers(nil, from: 0)
+        #expect(workspace.pages.map { $0.regions.map(\.shape.id) } == Array(repeating: [first.shape.id], count: 3))
+        #expect(workspace.pages.map { $0.drawings.map(\.id) } == Array(repeating: [arrow.id], count: 3))
+        // Page 2 moves its copy; page 3 removes its copy of the cover.
+        workspace.pages[1].regions[0].shape = .rectangle(id: first.shape.id, origin: CGPoint(x: 0.6, y: 0.6),
+                                                         size: CGSize(width: 0.2, height: 0.2))
+        workspace.pages[2].regions = []
+
+        // Save and open again: no session memory is left.
+        let projectURL = dir.appendingPathComponent("linked.bluraction")
+        let saved = try MultiPageProjectFile.from(workspace, projectURL: projectURL).encoded()
+        var reopened = try MultiPageProjectFile.decode(saved).workspace(relativeTo: projectURL)
+        #expect(reopened.distributedLayerIDs.isEmpty)
+        // What other pages still hold counts as sent; only new work travels.
+        #expect(reopened.undistributedLayerIDs(on: 0).isEmpty)
+        let second = cover(0.3)
+        reopened.pages[0].regions.append(second)
+        #expect(reopened.undistributedLayerIDs(on: 0) == [second.shape.id])
+        let sent = reopened.distributeLayers(nil, from: 0)
+        #expect(sent.layers == 1 && sent.pages == 2)
+        #expect(reopened.pages[2].regions.map(\.shape.id) == [second.shape.id])
+        // Sending the first cover again reaches only the page that removed it.
+        let again = reopened.distributeLayers([first.shape.id], from: 0)
+        #expect(again.pages == 1 && reopened.pages[1].regions.count == 2 && reopened.pages[2].regions.count == 2)
+        // A cover this session added to one chosen page only is still new for "all pages".
+        let third = cover(0.5)
+        reopened.pages[0].regions.append(third)
+        #expect(reopened.appendLayers([third.shape.id], from: 0, to: [2]).pages == 1)
+        #expect(reopened.undistributedLayerIDs(on: 0) == [third.shape.id])
+        let rest = reopened.distributeLayers(nil, from: 0)
+        #expect(rest.layers == 1 && rest.pages == 1)
+        #expect(reopened.pages.map { $0.regions.filter { $0.shape.id == third.shape.id }.count } == [1, 1, 1])
+        #expect(reopened.removeLayersEverywhere([third.shape.id], from: 0) == (3, 3))
+        // Removing reaches the moved copy by id, and leaves the other layers.
+        let removed = reopened.removeLayersEverywhere([first.shape.id], from: 0)
+        #expect(removed.layers == 3 && removed.pages == 3)
+        #expect(reopened.pages.map { $0.regions.map(\.shape.id) } == Array(repeating: [second.shape.id], count: 3))
+        #expect(reopened.pages.map(\.drawings.count) == [1, 1, 1])
+
+        // In a reopened project, a layer whose copies share its id is matched by id only:
+        // an equal cover with another id on another page stays.
+        var twin = second
+        twin.shape = second.shape.withID(UUID())
+        reopened.pages[2].regions.append(twin)
+        reopened.reopenedLayerIDs.insert(twin.shape.id)
+        #expect(reopened.removeLayersEverywhere([second.shape.id], from: 0) == (3, 3))
+        #expect(reopened.pages[2].regions.map(\.shape.id) == [twin.shape.id])
+    }
+
+    @MainActor
+    @Test
+    func removeFromAllPagesClearsThisPageAndOtherPagesWithUndo() throws {
+        _ = NSApplication.shared
+        let dir = try directory()
+        let urls = try (0..<3).map { index -> URL in
+            let url = dir.appendingPathComponent("r\(index).png")
+            try image(at: url, color: .init(red: 1, green: 1, blue: 1, alpha: 1))
+            return url
+        }
+        let controller = MainWindowController()
+        controller.showWindow(nil)
+        defer { controller.close() }
+        controller.load(urls: urls)
+        let container = try #require(controller.window?.contentViewController as? MainContainerViewController)
+        let canvas = container.canvas
+        func count() -> Int { canvas.regionsBinding?().count ?? -1 }
+
+        #expect(!controller.removeFromAllPagesButton.isHiddenOrHasHiddenAncestor)
+        controller.perform(NSSelectorFromString("addRegionTapped"))
+        #expect(controller.applyCurrentPageToAll())
+        controller.goToPage(1)
+        controller.perform(NSSelectorFromString("addRegionTapped"))
+        #expect(count() == 2)
+        controller.goToPage(0)
+        // Nothing selected: nothing is removed.
+        #expect(!controller.removeChosenLayersFromAllPages())
+        canvas.selectRegion(id: try #require(canvas.regionsBinding?().first?.id))
+        #expect(controller.removeChosenLayersFromAllPages())
+        #expect(count() == 0)
+        controller.goToPage(1)
+        #expect(count() == 1)
+        controller.goToPage(2)
+        #expect(count() == 0)
+        controller.perform(NSSelectorFromString("undoTapped"))
+        #expect(count() == 1)
+        controller.goToPage(0)
+        controller.perform(NSSelectorFromString("undoTapped"))
+        #expect(count() == 1)
+    }
+
+    @MainActor
+    @Test
+    func applyToAllPagesButtonKeepsEditsMadeOnOtherPages() throws {
+        _ = NSApplication.shared
+        let dir = try directory()
+        let urls = try (0..<3).map { index -> URL in
+            let url = dir.appendingPathComponent("a\(index).png")
+            try image(at: url, color: .init(red: 1, green: 1, blue: 1, alpha: 1))
+            return url
+        }
+        let controller = MainWindowController()
+        controller.showWindow(nil)
+        defer { controller.close() }
+        controller.load(urls: urls)
+        let container = try #require(controller.window?.contentViewController as? MainContainerViewController)
+        let canvas = container.canvas
+        func count() -> Int { canvas.regionsBinding?().count ?? -1 }
+        // A new cover always appears at the same place; nudging tells the covers apart.
+        func addCover(nudges: Int) throws {
+            controller.perform(NSSelectorFromString("addRegionTapped"))
+            for _ in 0..<nudges {
+                canvas.keyDown(with: try #require(NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: controller.window!.windowNumber,
+                    context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 124)))
+            }
+        }
+
+        try addCover(nudges: 0)
+        #expect(controller.applyCurrentPageToAll())
+        controller.goToPage(2); controller.goToPage(0)   // turning pages drops the selection
+        #expect(!controller.applyCurrentPageToAll())
+
+        // Page 2: delete the copy and add two covers by hand.
+        controller.goToPage(1)
+        #expect(count() == 1)
+        controller.perform(NSSelectorFromString("undoTapped"))
+        #expect(count() == 0)
+        try addCover(nudges: 1)
+        try addCover(nudges: 2)
+        #expect(count() == 2)
+
+        // Page 1: two more covers, then apply again. Both travel although only the last
+        // one drawn is selected, and the cover sent before does not.
+        controller.goToPage(0)
+        try addCover(nudges: 3)
+        try addCover(nudges: 4)
+        #expect(count() == 3)
+        #expect(controller.applyCurrentPageToAll())
+        controller.goToPage(1)
+        #expect(count() == 4)
+        controller.perform(NSSelectorFromString("undoTapped"))
+        #expect(count() == 2)
+        controller.goToPage(2)
+        #expect(count() == 3)
+        // With nothing new, a selected cover is sent again; pages that hold it are skipped.
+        controller.goToPage(0)
+        canvas.selectRegion(id: try #require(canvas.regionsBinding?().first?.id))
+        #expect(controller.applyCurrentPageToAll())
+        controller.goToPage(1)
+        #expect(count() == 3)
+        controller.goToPage(2)
+        #expect(count() == 3)
     }
 
     @MainActor

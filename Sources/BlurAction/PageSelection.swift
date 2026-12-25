@@ -46,9 +46,11 @@ extension PageWorkspace {
     }
 
     /// Adds layers of page `source` to the end of each target page and keeps what is
-    /// already there. `ids == nil` copies every layer. Copies get new identities, so a
-    /// page never holds one id twice; a layer the target already has (same geometry
-    /// and effect) is skipped. Each changed page gains one undo step.
+    /// already there. `ids == nil` copies every layer. A copy keeps its layer's id, so the
+    /// same id on several pages marks one layer and its copies, and a saved project keeps
+    /// that link (ids only have to be unique within a page). A page that already holds
+    /// the id, or a layer with the same geometry and effect, is skipped. Groups get a new
+    /// id per page. Each changed page gains one undo step.
     @discardableResult
     mutating func appendLayers(_ ids: Set<UUID>?, from source: Int,
                                to targets: [Int]) -> (layers: Int, pages: Int) {
@@ -59,23 +61,22 @@ extension PageWorkspace {
         var changedPages = 0
         for index in Set(targets).sorted() where index != source && pages.indices.contains(index) {
             let before = Edit(regions: pages[index].regions, drawings: pages[index].drawings)
-            let existingRegions = before.regions.map(Self.anonymous)
-            let existingDrawings = before.drawings.map(Self.anonymous)
+            let held = Self.layerIDs(pages[index])
             var groups: [UUID: UUID] = [:]
             func group(_ old: UUID?) -> UUID? {
                 guard let old else { return nil }
                 if groups[old] == nil { groups[old] = UUID() }
                 return groups[old]
             }
-            for region in regions where !existingRegions.contains(Self.anonymous(region)) {
+            for region in regions where !held.contains(region.shape.id)
+                && !before.regions.contains(where: { Self.sameLayer($0, region) }) {
                 var copy = region
-                copy.shape = region.shape.withID(UUID())
                 copy.effect.groupID = group(region.effect.groupID)
                 pages[index].regions.append(copy)
             }
-            for drawing in drawings where !existingDrawings.contains(Self.anonymous(drawing)) {
+            for drawing in drawings where !held.contains(drawing.id)
+                && !before.drawings.contains(where: { Self.sameLayer($0, drawing) }) {
                 var copy = drawing
-                copy.id = UUID()
                 copy.groupID = group(drawing.groupID)
                 pages[index].drawings.append(copy)
             }
@@ -89,20 +90,131 @@ extension PageWorkspace {
         return (regions.count + drawings.count, changedPages)
     }
 
-    private static let noID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-
-    private static func anonymous(_ region: ProjectFile.Region) -> ProjectFile.Region {
-        var copy = region
-        copy.shape = region.shape.withID(noID)
-        copy.effect.groupID = nil
-        return copy
+    private static func layerIDs(_ page: Page) -> Set<UUID> {
+        Set(page.regions.map(\.shape.id) + page.drawings.map(\.id))
     }
 
-    private static func anonymous(_ drawing: DrawingAnnotation) -> DrawingAnnotation {
-        var copy = drawing
-        copy.id = noID
-        copy.groupID = nil
-        return copy
+    /// Ids of the given layers that another page than `source` holds too.
+    private func heldElsewhere(_ ids: Set<UUID>, than source: Int) -> Set<UUID> {
+        var found = Set<UUID>()
+        for index in pages.indices where index != source {
+            found.formUnion(ids.intersection(Self.layerIDs(pages[index])))
+        }
+        return found
+    }
+
+    /// Layers of page `source` that "apply to all pages" has not sent out yet. Sent means:
+    /// sent in this session, or loaded from a project file in which another page holds the
+    /// same id (the file cannot tell "all pages" from "some pages"). A layer this session
+    /// added to chosen pages only is still unsent.
+    func undistributedLayerIDs(on source: Int) -> Set<UUID> {
+        guard pages.indices.contains(source) else { return [] }
+        let unsent = Self.layerIDs(pages[source]).subtracting(distributedLayerIDs)
+        return unsent.subtracting(heldElsewhere(unsent.intersection(reopenedLayerIDs), than: source))
+    }
+
+    /// "Apply to all pages": adds layers of page `source` to every other page and keeps
+    /// what those pages hold, including their own later edits. `ids == nil` sends only the
+    /// layers that were not sent before, so a second run carries just the work made since
+    /// the first. Explicit ids are sent again on request, to the pages that no longer hold them.
+    @discardableResult
+    mutating func distributeLayers(_ ids: Set<UUID>?, from source: Int) -> (layers: Int, pages: Int) {
+        let chosen = ids ?? undistributedLayerIDs(on: source)
+        guard !chosen.isEmpty else { return (0, 0) }
+        let result = appendLayers(chosen, from: source, to: Array(pages.indices))
+        if result.layers > 0 { distributedLayerIDs.formUnion(chosen) }
+        return result
+    }
+
+    /// Pages and layers that `removeLayersEverywhere` would touch for the same input.
+    func layersEverywhere(matching ids: Set<UUID>, on source: Int) -> (layers: Int, pages: Int) {
+        var copy = self
+        return copy.removeLayersEverywhere(ids, from: source)
+    }
+
+    /// Removes the chosen layers of page `source` from every page: the layers themselves and
+    /// their copies, which carry the same id also after a page moved or restyled its copy.
+    /// Projects saved by 0.9.12 gave copies new ids. So a chosen layer that came from a
+    /// project file and whose id no other page holds is also matched, among the layers of
+    /// that file, by equal geometry and effect; layers made in this session are never
+    /// matched that way. Other work stays, and each changed page gains one undo step.
+    @discardableResult
+    mutating func removeLayersEverywhere(_ ids: Set<UUID>, from source: Int) -> (layers: Int, pages: Int) {
+        guard pages.indices.contains(source), !ids.isEmpty else { return (0, 0) }
+        let regions = pages[source].regions.filter { ids.contains($0.shape.id) }
+        let drawings = pages[source].drawings.filter { ids.contains($0.id) }
+        guard !regions.isEmpty || !drawings.isEmpty else { return (0, 0) }
+        let chosen = Set(regions.map(\.shape.id) + drawings.map(\.id))
+        let reopened = reopenedLayerIDs
+        let unlinked = chosen.intersection(reopened).subtracting(heldElsewhere(chosen, than: source))
+        let sameRegions = regions.filter { unlinked.contains($0.shape.id) }
+        let sameDrawings = drawings.filter { unlinked.contains($0.id) }
+        var removed = 0, changedPages = 0
+        for index in pages.indices {
+            let before = Edit(regions: pages[index].regions, drawings: pages[index].drawings)
+            pages[index].regions.removeAll {
+                let region = $0
+                return chosen.contains(region.shape.id) || (reopened.contains(region.shape.id)
+                    && sameRegions.contains { Self.sameLayer($0, region) })
+            }
+            pages[index].drawings.removeAll {
+                let drawing = $0
+                return chosen.contains(drawing.id) || (reopened.contains(drawing.id)
+                    && sameDrawings.contains { Self.sameLayer($0, drawing) })
+            }
+            let count = before.regions.count - pages[index].regions.count
+                + before.drawings.count - pages[index].drawings.count
+            guard count > 0 else { continue }
+            pages[index].undo.append(before)
+            if pages[index].undo.count > EditHistory.limit { pages[index].undo.removeFirst() }
+            pages[index].redo = []
+            removed += count
+            changedPages += 1
+        }
+        return (removed, changedPages)
+    }
+
+    /// Page coordinates pass through canvas points and back when a page is shown, which can
+    /// move a value by a rounding step; equal layers are compared within this distance.
+    private static let sameDistance: CGFloat = 1e-6
+
+    private static func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= sameDistance }
+    private static func near(_ a: CGPoint, _ b: CGPoint) -> Bool { near(a.x, b.x) && near(a.y, b.y) }
+    private static func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        near(a.minX, b.minX) && near(a.minY, b.minY) && near(a.width, b.width) && near(a.height, b.height)
+    }
+    private static func near(_ a: [RegionKeyframe], _ b: [RegionKeyframe]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { $0.time == $1.time && near($0.rect, $1.rect) }
+    }
+
+    /// Same geometry and effect, whatever the identity or group.
+    static func sameLayer(_ a: ProjectFile.Region, _ b: ProjectFile.Region) -> Bool {
+        switch (a.shape, b.shape) {
+        case (.rectangle, .rectangle), (.ellipse, .ellipse):
+            guard near(a.shape.boundingRect, b.shape.boundingRect) else { return false }
+        case (.polygon(_, let p), .polygon(_, let q)):
+            guard p.count == q.count, zip(p, q).allSatisfy({ near($0, $1) }) else { return false }
+        default: return false
+        }
+        var x = a.effect, y = b.effect
+        guard near(x.keyframes, y.keyframes), x.erasures.count == y.erasures.count else { return false }
+        x.keyframes = []; y.keyframes = []
+        x.erasures = []; y.erasures = []
+        x.groupID = nil; y.groupID = nil
+        return x == y
+    }
+
+    static func sameLayer(_ a: DrawingAnnotation, _ b: DrawingAnnotation) -> Bool {
+        guard a.points.count == b.points.count, zip(a.points, b.points).allSatisfy({ near($0, $1) }),
+              near(a.lineWidth, b.lineWidth), near(a.keyframes, b.keyframes),
+              a.erasures.count == b.erasures.count else { return false }
+        var x = a, y = b
+        x.id = b.id; x.groupID = nil; y.groupID = nil
+        x.points = []; y.points = []
+        x.lineWidth = 0; y.lineWidth = 0
+        x.keyframes = []; y.keyframes = []
+        x.erasures = []; y.erasures = []
+        return x == y
     }
 }
 
