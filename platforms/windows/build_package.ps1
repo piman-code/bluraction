@@ -1,6 +1,6 @@
 param(
     [string]$Python = "python",
-    [string]$Version = "0.9.1.windows.local4",
+    [string]$Version = "0.9.1.windows.local5",
     [string]$Destination = "",
     [string]$LicenseMaterials = "",
     [string]$LicenseReview = "",

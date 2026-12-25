@@ -361,19 +361,37 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(render(self.workspace.page.image, state, time=4).pixelColor(80, 50), QColor('black'))
         self.assertEqual(render(self.workspace.page.image, state, time=5).pixelColor(80, 50), QColor('white'))
 
-    def test_copy_all_keeps_page_edits_and_history_independent(self):
+    def test_copy_all_adds_new_layers_and_keeps_page_edits_and_history_independent(self):
         self.workspace.load([self.source, self.source, self.source])
-        self.workspace.add_cover('ellipse', [[.1, .1], [.5, .5]])
-        self.workspace.copy_all()
-        one = deepcopy(self.workspace.pages[0].state)
         self.workspace.set_page(1)
         self.workspace.add_drawing('line', [[0, 0], [1, 1]])
+        own = deepcopy(self.workspace.page.state['drawings'])
+        self.workspace.set_page(0)
+        self.workspace.add_cover('ellipse', [[.1, .1], [.5, .5]])
+        self.assertEqual(self.workspace.distribute_layers(), (1, 2))
+        one = deepcopy(self.workspace.pages[0].state)
+
+        def same_place(state):
+            return [{**region, 'shape': {'ellipse': {**region['shape']['ellipse'], 'id': None}}}
+                    for region in state['regions']]
+
+        # The other pages gain a copy under a new id and keep their own work and history.
+        for page in self.workspace.pages[1:]:
+            self.assertEqual(same_place(page.state), same_place(one))
+            self.assertNotEqual(page.state['regions'], one['regions'])
+        self.assertEqual(self.workspace.pages[1].state['drawings'], own)
+        self.assertEqual(self.workspace.pages[2].state['drawings'], [])
         self.assertEqual(self.workspace.pages[0].state, one)
-        self.assertEqual(self.workspace.pages[2].state, one)
+        self.workspace.set_page(1)
         self.workspace.undo()
-        self.assertEqual(self.workspace.pages[1].state, one)
+        self.assertEqual(self.workspace.page.state, {'regions': [], 'drawings': own})
+        self.workspace.undo()
+        self.assertEqual(self.workspace.page.state, {'regions': [], 'drawings': []})
         self.workspace.redo()
-        self.assertEqual(len(self.workspace.page.state['drawings']), 1)
+        self.workspace.redo()
+        self.assertEqual(same_place(self.workspace.page.state), same_place(one))
+        self.assertEqual(self.workspace.pages[2].state['regions'][0]['shape']['ellipse']['origin'],
+                         one['regions'][0]['shape']['ellipse']['origin'])
 
     def test_busy_open_and_edit_reject_without_state_change(self):
         old = self.workspace.page

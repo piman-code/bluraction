@@ -668,7 +668,7 @@ class BlurActionWindow(QMainWindow):
         self._create_video_player()
         self.cover_color = QColor('black')
         self.drawing_color = QColor('red')
-        self.setWindowTitle('BlurAction 0.9.1 Windows 성능 개선 검수 (local4)')
+        self.setWindowTitle('BlurAction 0.9.1 Windows 성능 개선 검수 (local5)')
         self.resize(1220, 820)
         self.setAcceptDrops(True)
         self.canvas = EditorCanvas()
@@ -970,9 +970,12 @@ class BlurActionWindow(QMainWindow):
         self.track_button.clicked.connect(self.auto_track)
         time_form.addRow(self.track_button)
         form.addRow(self.time_controls)
-        self.copy_all_button = QPushButton('현재 페이지 작업을 모든 페이지에 적용…')
+        self.copy_all_button = QPushButton('새 작업을 모든 페이지에 적용…')
         self.copy_all_button.clicked.connect(self.copy_all)
         form.addRow(self.copy_all_button)
+        self.remove_all_button = QPushButton('선택한 것을 모든 페이지에서 빼기…')
+        self.remove_all_button.clicked.connect(self.remove_from_all)
+        form.addRow(self.remove_all_button)
         self.quality = QComboBox()
         self.quality.setAccessibleName('내보내기 화질')
         for preset in QualityPreset:
@@ -1498,6 +1501,7 @@ class BlurActionWindow(QMainWindow):
         self.previous.setEnabled(bool(count and self.workspace.index > 0 and not self.workspace.busy))
         self.next.setEnabled(bool(count and self.workspace.index + 1 < count and not self.workspace.busy))
         self.copy_all_button.setEnabled(count > 1 and not self.workspace.busy)
+        self.remove_all_button.setEnabled(count > 1 and not self.workspace.busy)
         self.source_label.setText(str(page.source.name) if page else '파일을 열면 원본 정보가 표시됩니다.')
         self.layers.clear()
         chosen = None
@@ -1614,7 +1618,7 @@ class BlurActionWindow(QMainWindow):
         self.font_warning.setText('이 PC에 없는 글꼴: ' + ', '.join(sorted({name for _, name in missing}))
             + '\n미리보기의 대체 글꼴은 배치를 바꿀 수 있습니다. 설치된 글꼴을 선택하고 적용한 뒤 출력하세요.' if missing else '')
         self.font_warning.setVisible(bool(missing))
-        self.setWindowTitle((self.workspace.title + ' — ' if page else '') + 'BlurAction 0.9.1 Windows 성능 개선 검수 (local4)')
+        self.setWindowTitle((self.workspace.title + ' — ' if page else '') + 'BlurAction 0.9.1 Windows 성능 개선 검수 (local5)')
         self._refreshing = False
 
     def change_page(self, offset):
@@ -1888,13 +1892,56 @@ class BlurActionWindow(QMainWindow):
         self._prepare_workspace(lambda candidate, cancel: candidate.load_project(
             path, dict(relinks), acknowledged_unverified=set(acknowledged), cancel=cancel), path, failed)
 
+    NOTHING_NEW_FOR_ALL_PAGES = ('모든 페이지에 새로 적용할 작업이 없습니다. '
+                                 '이미 적용한 것을 다시 보내려면 그 항목을 선택한 뒤 누르세요.')
+
+    def _confirm(self, title, text):
+        return QMessageBox.question(self, title, text,
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                    QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
+
     def copy_all(self):
-        reply = QMessageBox.question(self, '전체 페이지에 적용',
-                                     '다른 페이지의 기존 편집을 현재 페이지 편집으로 바꿉니다. 적용할까요?',
-                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                     QMessageBox.StandardButton.No)
-        if reply == QMessageBox.StandardButton.Yes:
-            self.perform(self.workspace.copy_all)
+        """Add this page's new layers (or, with none, the selected ones again) to every other page."""
+        if self.workspace.busy or len(self.workspace.pages) < 2:
+            return
+        sending = self.workspace.layers_for_all_pages()
+        if sending is None:
+            self.statusBar().showMessage(self.NOTHING_NEW_FOR_ALL_PAGES)
+            return
+        ids, again = sending
+        if not self._confirm('모든 페이지에 적용', (
+                f'이미 적용한 선택 항목 {len(ids)}개를 모든 페이지에 다시 추가할까요?' if again
+                else f'이 쪽에서 새로 만든 {len(ids)}개를 모든 페이지에 추가할까요?')
+                + '\n\n같은 위치에 더합니다. 다른 페이지에 이미 있는 작업과 직접 고친 내용은 그대로 둡니다.'
+                + (' 똑같은 것이 이미 있는 페이지는 건너뜁니다.' if again
+                   else ' 전에 모든 페이지에 적용한 것은 다시 보내지 않습니다.')):
+            return
+        result = []
+        self.perform(lambda: result.append(self.workspace.distribute_layers(ids)))
+        if result:
+            layers, pages = result[0]
+            self.statusBar().showMessage(
+                f'{layers}개를 {pages}쪽에 추가했습니다. 다른 페이지의 기존 작업은 그대로이고, 그 쪽에서 Ctrl+Z로 되돌릴 수 있습니다.'
+                if pages else '다른 페이지에 같은 작업이 이미 있어 추가하지 않았습니다.')
+
+    def remove_from_all(self):
+        """Remove the selected layers and the copies made from them from every page."""
+        if self.workspace.busy or len(self.workspace.pages) < 2:
+            return
+        layers, pages = self.workspace.layers_everywhere()
+        if not layers:
+            self.statusBar().showMessage('모든 페이지에서 뺄 가림이나 그림을 먼저 선택하세요.')
+            return
+        if not self._confirm('모든 페이지에서 빼기', (
+                f'선택한 것과 그 복사본 {layers}개를 {pages}쪽에서 뺄까요?\n\n'
+                '이 쪽의 선택 항목과, 다른 페이지에 더해진 복사본(옮기거나 고친 것 포함)을 지웁니다. '
+                '그 밖의 작업은 그대로 두고, 각 페이지에서 Ctrl+Z로 되살릴 수 있습니다.')):
+            return
+        result = []
+        self.perform(lambda: result.append(self.workspace.remove_layers_everywhere()))
+        if result and result[0][1]:
+            self.statusBar().showMessage(
+                f'{result[0][0]}개를 {result[0][1]}쪽에서 뺐습니다. 각 페이지에서 Ctrl+Z로 되살릴 수 있습니다.')
 
     def export_dialog(self):
         if self.workspace.busy or not self.workspace.page:

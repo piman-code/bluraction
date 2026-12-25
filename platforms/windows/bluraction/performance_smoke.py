@@ -61,7 +61,7 @@ def run(directory,fixture):
         from .ui import BlurActionWindow
         window=BlurActionWindow()
         assert not window.find_then_track.isChecked()
-        assert 'local4' in window.windowTitle()
+        assert 'local5' in window.windowTitle()
         from .canonical_transport import AssetClock
         from copy import deepcopy
         window.workspace._replace([source.page()],'재생 성능 검수',source)
