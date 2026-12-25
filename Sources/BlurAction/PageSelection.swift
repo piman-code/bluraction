@@ -46,40 +46,85 @@ extension PageWorkspace {
     }
 
     /// Adds layers of page `source` to the end of each target page and keeps what is
-    /// already there. `ids == nil` copies every layer. Copies get new identities, so a
-    /// page never holds one id twice; a layer the target already has (same geometry
-    /// and effect) is skipped. Each changed page gains one undo step.
+    /// already there. `ids == nil` copies every layer. A copy keeps its layer's id, so the
+    /// same id on several pages marks one layer and its copies, and a saved project keeps
+    /// that link (ids only have to be unique within a page). A page that already holds
+    /// the id, or a layer with the same geometry and effect, is skipped. Groups get a new
+    /// id per page. Each changed page gains one undo step.
     @discardableResult
     mutating func appendLayers(_ ids: Set<UUID>?, from source: Int,
                                to targets: [Int]) -> (layers: Int, pages: Int) {
-        var copies: [UUID: UUID] = [:]
-        return appendLayers(ids, from: source, to: targets, copies: &copies)
+        guard pages.indices.contains(source) else { return (0, 0) }
+        let regions = pages[source].regions.filter { ids?.contains($0.shape.id) ?? true }
+        let drawings = pages[source].drawings.filter { ids?.contains($0.id) ?? true }
+        guard !regions.isEmpty || !drawings.isEmpty else { return (0, 0) }
+        var changedPages = 0
+        for index in Set(targets).sorted() where index != source && pages.indices.contains(index) {
+            let before = Edit(regions: pages[index].regions, drawings: pages[index].drawings)
+            let held = Self.layerIDs(pages[index])
+            var groups: [UUID: UUID] = [:]
+            func group(_ old: UUID?) -> UUID? {
+                guard let old else { return nil }
+                if groups[old] == nil { groups[old] = UUID() }
+                return groups[old]
+            }
+            for region in regions where !held.contains(region.shape.id)
+                && !before.regions.contains(where: { Self.sameLayer($0, region) }) {
+                var copy = region
+                copy.effect.groupID = group(region.effect.groupID)
+                pages[index].regions.append(copy)
+            }
+            for drawing in drawings where !held.contains(drawing.id)
+                && !before.drawings.contains(where: { Self.sameLayer($0, drawing) }) {
+                var copy = drawing
+                copy.groupID = group(drawing.groupID)
+                pages[index].drawings.append(copy)
+            }
+            guard pages[index].regions.count != before.regions.count ||
+                  pages[index].drawings.count != before.drawings.count else { continue }
+            pages[index].undo.append(before)
+            if pages[index].undo.count > EditHistory.limit { pages[index].undo.removeFirst() }
+            pages[index].redo = []
+            changedPages += 1
+        }
+        return (regions.count + drawings.count, changedPages)
     }
 
-    /// Layers of page `source` that "apply to all pages" has not sent out yet.
+    private static func layerIDs(_ page: Page) -> Set<UUID> {
+        Set(page.regions.map(\.shape.id) + page.drawings.map(\.id))
+    }
+
+    /// Ids of the given layers that another page than `source` holds too.
+    private func heldElsewhere(_ ids: Set<UUID>, than source: Int) -> Set<UUID> {
+        var found = Set<UUID>()
+        for index in pages.indices where index != source {
+            found.formUnion(ids.intersection(Self.layerIDs(pages[index])))
+        }
+        return found
+    }
+
+    /// Layers of page `source` that "apply to all pages" has not sent out yet. Sent means:
+    /// sent in this session, or loaded from a project file in which another page holds the
+    /// same id (the file cannot tell "all pages" from "some pages"). A layer this session
+    /// added to chosen pages only is still unsent.
     func undistributedLayerIDs(on source: Int) -> Set<UUID> {
         guard pages.indices.contains(source) else { return [] }
-        return Set(pages[source].regions.map(\.shape.id) + pages[source].drawings.map(\.id))
-            .subtracting(distributedLayerIDs)
+        let unsent = Self.layerIDs(pages[source]).subtracting(distributedLayerIDs)
+        return unsent.subtracting(heldElsewhere(unsent.intersection(reopenedLayerIDs), than: source))
     }
 
     /// "Apply to all pages": adds layers of page `source` to every other page and keeps
     /// what those pages hold, including their own later edits. `ids == nil` sends only the
     /// layers that were not sent before, so a second run carries just the work made since
-    /// the first. Explicit ids are sent again on request. Sent layers and their copies are
-    /// remembered for this session.
+    /// the first. Explicit ids are sent again on request, to the pages that no longer hold them.
     @discardableResult
     mutating func distributeLayers(_ ids: Set<UUID>?, from source: Int) -> (layers: Int, pages: Int) {
         let chosen = ids ?? undistributedLayerIDs(on: source)
         guard !chosen.isEmpty else { return (0, 0) }
-        var copies: [UUID: UUID] = [:]
-        let result = appendLayers(chosen, from: source, to: Array(pages.indices), copies: &copies)
-        if result.layers > 0 { distributedLayerIDs.formUnion(chosen.union(copies.keys)) }
+        let result = appendLayers(chosen, from: source, to: Array(pages.indices))
+        if result.layers > 0 { distributedLayerIDs.formUnion(chosen) }
         return result
     }
-
-    /// The first layer a copy descends from; a layer that was never copied is its own origin.
-    func layerOrigin(_ id: UUID) -> UUID { layerOrigins[id] ?? id }
 
     /// Pages and layers that `removeLayersEverywhere` would touch for the same input.
     func layersEverywhere(matching ids: Set<UUID>, on source: Int) -> (layers: Int, pages: Int) {
@@ -88,33 +133,33 @@ extension PageWorkspace {
     }
 
     /// Removes the chosen layers of page `source` from every page: the layers themselves and
-    /// the copies made from them (also after a page moved or restyled its copy). Copy links
-    /// are not saved, so among layers that came from a project file, equal geometry and
-    /// effect also count as the same layer; layers made in this session are never matched
-    /// that way. Other work stays, and each changed page gains one undo step.
+    /// their copies, which carry the same id also after a page moved or restyled its copy.
+    /// Projects saved by 0.9.12 gave copies new ids. So a chosen layer that came from a
+    /// project file and whose id no other page holds is also matched, among the layers of
+    /// that file, by equal geometry and effect; layers made in this session are never
+    /// matched that way. Other work stays, and each changed page gains one undo step.
     @discardableResult
     mutating func removeLayersEverywhere(_ ids: Set<UUID>, from source: Int) -> (layers: Int, pages: Int) {
         guard pages.indices.contains(source), !ids.isEmpty else { return (0, 0) }
         let regions = pages[source].regions.filter { ids.contains($0.shape.id) }
         let drawings = pages[source].drawings.filter { ids.contains($0.id) }
         guard !regions.isEmpty || !drawings.isEmpty else { return (0, 0) }
-        let origins = Set((regions.map(\.shape.id) + drawings.map(\.id)).map(layerOrigin))
+        let chosen = Set(regions.map(\.shape.id) + drawings.map(\.id))
         let reopened = reopenedLayerIDs
-        let sameRegions = regions.filter { reopened.contains($0.shape.id) }
-        let sameDrawings = drawings.filter { reopened.contains($0.id) }
-        let links = layerOrigins
-        func origin(_ id: UUID) -> UUID { links[id] ?? id }
+        let unlinked = chosen.intersection(reopened).subtracting(heldElsewhere(chosen, than: source))
+        let sameRegions = regions.filter { unlinked.contains($0.shape.id) }
+        let sameDrawings = drawings.filter { unlinked.contains($0.id) }
         var removed = 0, changedPages = 0
         for index in pages.indices {
             let before = Edit(regions: pages[index].regions, drawings: pages[index].drawings)
             pages[index].regions.removeAll {
                 let region = $0
-                return origins.contains(origin(region.shape.id)) || (reopened.contains(region.shape.id)
+                return chosen.contains(region.shape.id) || (reopened.contains(region.shape.id)
                     && sameRegions.contains { Self.sameLayer($0, region) })
             }
             pages[index].drawings.removeAll {
                 let drawing = $0
-                return origins.contains(origin(drawing.id)) || (reopened.contains(drawing.id)
+                return chosen.contains(drawing.id) || (reopened.contains(drawing.id)
                     && sameDrawings.contains { Self.sameLayer($0, drawing) })
             }
             let count = before.regions.count - pages[index].regions.count
@@ -127,46 +172,6 @@ extension PageWorkspace {
             changedPages += 1
         }
         return (removed, changedPages)
-    }
-
-    private mutating func appendLayers(_ ids: Set<UUID>?, from source: Int, to targets: [Int],
-                                       copies: inout [UUID: UUID]) -> (layers: Int, pages: Int) {
-        defer { for (copy, original) in copies { layerOrigins[copy] = layerOrigin(original) } }
-        guard pages.indices.contains(source) else { return (0, 0) }
-        let regions = pages[source].regions.filter { ids?.contains($0.shape.id) ?? true }
-        let drawings = pages[source].drawings.filter { ids?.contains($0.id) ?? true }
-        guard !regions.isEmpty || !drawings.isEmpty else { return (0, 0) }
-        var changedPages = 0
-        for index in Set(targets).sorted() where index != source && pages.indices.contains(index) {
-            let before = Edit(regions: pages[index].regions, drawings: pages[index].drawings)
-            var groups: [UUID: UUID] = [:]
-            func group(_ old: UUID?) -> UUID? {
-                guard let old else { return nil }
-                if groups[old] == nil { groups[old] = UUID() }
-                return groups[old]
-            }
-            for region in regions where !before.regions.contains(where: { Self.sameLayer($0, region) }) {
-                var copy = region
-                copy.shape = region.shape.withID(UUID())
-                copy.effect.groupID = group(region.effect.groupID)
-                pages[index].regions.append(copy)
-                copies[copy.shape.id] = region.shape.id
-            }
-            for drawing in drawings where !before.drawings.contains(where: { Self.sameLayer($0, drawing) }) {
-                var copy = drawing
-                copy.id = UUID()
-                copy.groupID = group(drawing.groupID)
-                pages[index].drawings.append(copy)
-                copies[copy.id] = drawing.id
-            }
-            guard pages[index].regions.count != before.regions.count ||
-                  pages[index].drawings.count != before.drawings.count else { continue }
-            pages[index].undo.append(before)
-            if pages[index].undo.count > EditHistory.limit { pages[index].undo.removeFirst() }
-            pages[index].redo = []
-            changedPages += 1
-        }
-        return (regions.count + drawings.count, changedPages)
     }
 
     /// Page coordinates pass through canvas points and back when a page is shown, which can
