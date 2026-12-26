@@ -375,10 +375,10 @@ class EngineTests(unittest.TestCase):
             return [{**region, 'shape': {'ellipse': {**region['shape']['ellipse'], 'id': None}}}
                     for region in state['regions']]
 
-        # The other pages gain a copy under a new id and keep their own work and history.
+        # The other pages gain a copy under the same id and keep their own work and history.
         for page in self.workspace.pages[1:]:
-            self.assertEqual(same_place(page.state), same_place(one))
-            self.assertNotEqual(page.state['regions'], one['regions'])
+            self.assertEqual(page.state['regions'], one['regions'])
+            self.assertIsNot(page.state['regions'][0], self.workspace.pages[0].state['regions'][0])
         self.assertEqual(self.workspace.pages[1].state['drawings'], own)
         self.assertEqual(self.workspace.pages[2].state['drawings'], [])
         self.assertEqual(self.workspace.pages[0].state, one)

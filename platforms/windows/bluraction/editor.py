@@ -59,8 +59,8 @@ class Workspace:
         self.review_required = []
         self.dirty = False
         # "All pages" memory. It lives only while this document is open and is never saved.
-        self._sent_ids = set()       # layers already sent to all pages, and their copies
-        self._copy_origins = {}      # copy id -> id of the first layer it descends from
+        # A copy keeps its layer's id, so a saved project itself shows what was sent.
+        self._sent_ids = set()       # layers sent to all pages in this session
         self._reopened_ids = set()   # layers that were in the opened project file
 
     @property
@@ -100,7 +100,7 @@ class Workspace:
         self._project_tree = None
         self.review_required = []
         self.dirty = False
-        self._sent_ids, self._copy_origins, self._reopened_ids = set(), {}, set()
+        self._sent_ids, self._reopened_ids = set(), set()
 
     def adopt(self, candidate):
         """Commit an already prepared session without media IO; keep owner identity."""
@@ -124,7 +124,6 @@ class Workspace:
         candidate.dirty = self.dirty
         # Page turns and saves swap the workspace for this clone; keep the "all pages" memory.
         candidate._sent_ids = set(self._sent_ids)
-        candidate._copy_origins = dict(self._copy_origins)
         candidate._reopened_ids = set(self._reopened_ids)
         return candidate
 
@@ -744,9 +743,28 @@ class Workspace:
         self._redo[index] = []
         self.dirty = True
 
+    def _page_ids(self, page):
+        return {self.item_id(item, region) for item, region in self._state_items(page.state)}
+
+    def _held_elsewhere(self, ids):
+        """Those of `ids` that another page than this one holds too."""
+        found = set()
+        for index, page in enumerate(self.pages):
+            if index != self.index:
+                found |= ids & self._page_ids(page)
+        return found
+
     def unsent_ids(self):
-        """Layers of this page that "apply to all pages" has not sent out yet."""
-        return {self.item_id(item, region) for item, region in self.items()} - self._sent_ids
+        """Layers of this page that "apply to all pages" has not sent out yet.
+
+        Sent means: sent in this session, or loaded from a project file in which another
+        page holds the same id (the file cannot tell "all pages" from "some pages"). A
+        layer this session added to some pages only is still unsent.
+        """
+        if not self.page:
+            return set()
+        unsent = self._page_ids(self.page) - self._sent_ids
+        return unsent - self._held_elsewhere(unsent & self._reopened_ids)
 
     def layers_for_all_pages(self):
         """What "apply to all pages" sends, as (ids, again), or None for nothing.
@@ -758,67 +776,64 @@ class Workspace:
         unsent = self.unsent_ids()
         if unsent:
             return unsent, False
-        chosen = self._selected_ids_with_groups() & {self.item_id(item, region) for item, region in self.items()}
+        chosen = self._selected_ids_with_groups() & self._page_ids(self.page)
         return (chosen, True) if chosen else None
 
     def distribute_layers(self, ids=None):
         """Add layers of this page to every other page; return (layers, changed pages).
 
         `ids=None` sends only the layers not sent before. Other pages keep their own work
-        and undo history, and each changed page gains one undo step. Copies get new ids
-        (groups a new id per page); a page that already holds an equal layer skips it.
-        Sent layers and their copies are remembered while the document is open.
+        and undo history, and each changed page gains one undo step. A copy keeps its
+        layer's id, so the same id on several pages marks one layer and its copies, and a
+        saved project keeps that link (ids only have to be unique within a page). A page
+        that already holds the id, or a layer with the same geometry and effect, is
+        skipped. Groups get a new id per page.
         """
         self._available()
         chosen = self.unsent_ids() if ids is None else set(ids)
         sources = [(item, region) for item, region in self.items() if self.item_id(item, region) in chosen]
         if not sources:
             return 0, 0
-        copies, changed = {}, 0
+        changed = 0
         for index, page in enumerate(self.pages):
             if index == self.index:
                 continue
-            existing = self._state_items(page.state)
+            existing, held = self._state_items(page.state), self._page_ids(page)
             added, groups = {'regions': [], 'drawings': []}, {}
             for item, region in sources:
-                if any(kind == region and self.same_layer(old, item, region) for old, kind in existing):
+                if self.item_id(item, region) in held or any(
+                        kind == region and self.same_layer(old, item, region) for old, kind in existing):
                     continue
-                copy, identifier = deepcopy(item), str(uuid.uuid4()).upper()
+                copy = deepcopy(item)
                 properties = copy['effect'] if region else copy
-                if region:
-                    next(iter(copy['shape'].values()))['id'] = identifier
-                else:
-                    copy['id'] = identifier
                 if properties.get('groupID'):
                     properties['groupID'] = groups.setdefault(properties['groupID'], str(uuid.uuid4()).upper())
                 added['regions' if region else 'drawings'].append(copy)
-                copies[identifier] = self.item_id(item, region)
             if not added['regions'] and not added['drawings']:
                 continue
             self._push_history(index, deepcopy(page.state))
             for key, items in added.items():
                 page.state[key].extend(items)
             changed += 1
-        for copy, original in copies.items():
-            self._copy_origins[copy] = self._copy_origins.get(original, original)
-        self._sent_ids |= {self.item_id(item, region) for item, region in sources} | set(copies)
+        self._sent_ids |= {self.item_id(item, region) for item, region in sources}
         return len(sources), changed
 
     def _matches_everywhere(self, ids):
         """Page index -> ids that removing `ids` of this page takes from that page."""
-        chosen = [(item, region) for item, region in self.items() if self.item_id(item, region) in ids]
-        origin = lambda identifier: self._copy_origins.get(identifier, identifier)
-        origins = {origin(self.item_id(item, region)) for item, region in chosen}
-        # Copy links are not saved. Only among layers that came from the project file do
-        # equal geometry and effect also count as the same layer.
-        reopened = [(item, region) for item, region in chosen if self.item_id(item, region) in self._reopened_ids]
+        chosen_items = [(item, region) for item, region in self.items() if self.item_id(item, region) in ids]
+        chosen = {self.item_id(item, region) for item, region in chosen_items}
+        # Copies carry their layer's id. Projects saved before that gave copies new ids, so
+        # a chosen layer that came from the project file and whose id no other page holds
+        # is also matched, among the layers of that file, by equal geometry and effect.
+        unlinked = (chosen & self._reopened_ids) - self._held_elsewhere(chosen)
+        same = [(item, region) for item, region in chosen_items if self.item_id(item, region) in unlinked]
         found = {}
         for index, page in enumerate(self.pages):
             hits = set()
             for item, region in self._state_items(page.state):
                 identifier = self.item_id(item, region)
-                if origin(identifier) in origins or (identifier in self._reopened_ids and any(
-                        kind == region and self.same_layer(old, item, region) for old, kind in reopened)):
+                if identifier in chosen or (identifier in self._reopened_ids and any(
+                        kind == region and self.same_layer(old, item, region) for old, kind in same)):
                     hits.add(identifier)
             if hits:
                 found[index] = hits
@@ -830,11 +845,12 @@ class Workspace:
         return sum(map(len, found.values())), len(found)
 
     def remove_layers_everywhere(self, ids=None):
-        """Remove layers of this page and the copies made from them from every page.
+        """Remove layers of this page and their copies from every page.
 
-        `ids=None` takes the selection with its whole groups. A copy is also removed after
-        its page moved or restyled it, and starting from a copy reaches the original and
-        the other copies. Other work stays, and each changed page gains one undo step.
+        `ids=None` takes the selection with its whole groups. Copies carry the same id,
+        also after a page moved or restyled its copy, so starting from a copy reaches the
+        original and the other copies. Other work stays, and each changed page gains one
+        undo step.
         """
         self._available()
         found = self._matches_everywhere(self._selected_ids_with_groups() if ids is None else set(ids))
@@ -1026,8 +1042,7 @@ class Workspace:
         self._replace(pages, tree.get('title', project_path.stem[:255]), video)
         self.index = selected_index
         self._project_tree = tree
-        self._reopened_ids = {self.item_id(item, region) for page in pages
-                              for item, region in self._state_items(page.state)}
+        self._reopened_ids = set().union(*(self._page_ids(page) for page in pages))
         # Every provisional legacy review above was resolved against the exact
         # source baseline before committing. Other review types never pass here.
         self.review_required = []

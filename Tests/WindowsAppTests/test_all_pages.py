@@ -1,6 +1,6 @@
 """Synthetic checks of "apply new work to all pages" and "remove from all pages".
 
-They mirror the Mac 0.9.12 (34) PageWorkspaceTests cases. Only generated white
+They mirror the Mac 0.9.13 (35) PageWorkspaceTests cases. Only generated white
 images are used; these are not Windows OS/user acceptance.
 """
 import os
@@ -68,7 +68,8 @@ class AllPagesEngineTests(unittest.TestCase):
         self.assertEqual(workspace.distribute_layers(), (1, 2))
         first_rect = rects(workspace.pages[0])[0]
         self.assertEqual([rects(page) for page in workspace.pages], [[first_rect]] * 3)
-        self.assertEqual(len(set(sum((ids(page) for page in workspace.pages), []))), 3)
+        # A copy keeps its layer's id: the same id on several pages is one layer and its copies.
+        self.assertEqual([ids(page) for page in workspace.pages], [[first]] * 3)
 
         # Manual work on the other pages: page 2 moves its copy, page 3 deletes it.
         workspace.set_page(1)
@@ -107,11 +108,13 @@ class AllPagesEngineTests(unittest.TestCase):
         # A copy on another page counts as sent, so applying from that page resends nothing.
         workspace.set_page(2)
         self.assertEqual(workspace.distribute_layers(), (0, 0))
-        # Choosing a sent layer sends it again on request; a page that holds it is skipped.
+        # Choosing a sent layer sends it again on request: the page that still holds its
+        # (moved) copy is skipped, the page that deleted it gets it back.
         workspace.set_page(0)
         workspace.selectionID = first
         self.assertEqual(workspace.layers_for_all_pages(), ({first}, True))
-        self.assertEqual(workspace.distribute_layers({first}), (1, 2))
+        self.assertEqual(workspace.distribute_layers({first}), (1, 1))
+        self.assertEqual(rects(workspace.pages[1]), [moved] + new_rects)
         self.assertEqual(len(rects(workspace.pages[2])), 3)
         counts = self.undo_counts(workspace)
         self.assertEqual(workspace.distribute_layers({first}), (1, 0))
@@ -128,16 +131,15 @@ class AllPagesEngineTests(unittest.TestCase):
         self.assertEqual([d['kind'] for d in workspace.pages[1].state['drawings']], ['arrow', 'line', 'rectangle'])
         self.assertEqual(workspace.pages[1].state['drawings'][1]['id'], own)
         self.assertEqual([d['kind'] for d in workspace.pages[2].state['drawings']], ['arrow', 'rectangle'])
-        self.assertEqual([len(rects(page)) for page in workspace.pages], [3, 4, 3])
+        self.assertEqual([len(rects(page)) for page in workspace.pages], [3, 3, 3])
 
-    def test_copies_get_new_ids_and_groups_stay_groups_with_a_new_id_per_page(self):
+    def test_copies_keep_their_ids_and_groups_stay_groups_with_a_new_id_per_page(self):
         workspace = self.workspace(3)
         one, two = cover(workspace, .1), cover(workspace, .3)
         arrow = workspace.add_drawing('arrow', [[.1, .5], [.4, .6]])
         workspace.group_selected({one, arrow})
         self.assertEqual(workspace.distribute_layers(), (3, 2))
-        every = sum((ids(page) for page in workspace.pages), [])
-        self.assertEqual(len(set(every)), 9)
+        self.assertEqual([ids(page) for page in workspace.pages], [[one, two, arrow]] * 3)
         groups = []
         for page in workspace.pages:
             region_groups = [region['effect'].get('groupID') for region in page.state['regions']]
@@ -207,23 +209,96 @@ class AllPagesEngineTests(unittest.TestCase):
         self.assertEqual(rects(workspace.pages[1]), [own_rect])
         self.assertEqual(workspace.remove_layers_everywhere({copy_id}), (0, 0))
 
-    def test_a_copy_of_a_copy_leads_back_to_the_first_original(self):
+    def test_resending_from_a_copy_and_removing_from_any_page_reach_every_copy(self):
         workspace = self.workspace(3)
         first = cover(workspace, .1)
         workspace.distribute_layers()
-        workspace.set_page(1)
-        copy_id = ids(workspace.page)[0]
         workspace.set_page(2)
-        workspace.selectionID = ids(workspace.page)[0]
+        workspace.selectionID = first
         workspace.delete_selected()
-        # Page 2 resends its copy: page 3 gets a copy of a copy.
+        # Page 2 resends its copy: only page 3, which no longer holds it, gains one.
         workspace.set_page(1)
-        self.assertEqual(workspace.distribute_layers({copy_id}), (1, 1))
-        grandchild = ids(workspace.pages[2])[0]
-        self.assertEqual(workspace._copy_origins[grandchild], first)
+        self.assertEqual(workspace.distribute_layers({first}), (1, 1))
+        self.assertEqual([ids(page) for page in workspace.pages], [[first]] * 3)
         workspace.set_page(2)
-        self.assertEqual(workspace.remove_layers_everywhere({grandchild}), (3, 3))
+        self.assertEqual(workspace.remove_layers_everywhere({first}), (3, 3))
         self.assertEqual([ids(page) for page in workspace.pages], [[], [], []])
+
+    def test_copies_share_their_layers_id_so_a_saved_project_keeps_the_link(self):
+        workspace = self.workspace(3)
+        first = cover(workspace, .1)
+        arrow = workspace.add_drawing('arrow', [[.1, .5], [.4, .6]])
+        workspace.distribute_layers()
+        self.assertEqual([ids(page) for page in workspace.pages], [[first, arrow]] * 3)
+        # Page 2 moves its copy; page 3 removes its copy of the cover.
+        workspace.set_page(1)
+        workspace.selectionID = first
+        workspace.move_selected(.5, .5)
+        moved = rects(workspace.page)[0]
+        workspace.set_page(2)
+        workspace.selectionID = first
+        workspace.delete_selected()
+        workspace.set_page(0)
+
+        # Save and open again: no session memory is left, and the file format still loads.
+        project = Path(self.temp.name) / 'linked.bluraction'
+        workspace.save_project(project)
+        reopened = Workspace()
+        reopened.load_project(project)
+        reopened.set_page(0)
+        self.assertEqual(reopened._sent_ids, set())
+        self.assertEqual(rects(reopened.pages[1]), [moved])
+        # What other pages still hold counts as sent; only new work travels.
+        self.assertEqual(reopened.unsent_ids(), set())
+        self.assertIsNone(reopened.layers_for_all_pages())
+        second = cover(reopened, .3)
+        self.assertEqual(reopened.unsent_ids(), {second})
+        self.assertEqual(reopened.distribute_layers(), (1, 2))
+        self.assertEqual(shapes(reopened.pages[2])[0]['id'], second)
+        self.assertEqual(rects(reopened.pages[1])[0], moved)
+        # Sending the first cover again reaches only the page that removed it.
+        self.assertEqual(reopened.distribute_layers({first}), (1, 1))
+        self.assertEqual([len(rects(page)) for page in reopened.pages], [2, 2, 2])
+        self.assertEqual(rects(reopened.pages[1])[0], moved)
+
+        # A cover this session added to one page only is still new for "all pages".
+        third = cover(reopened, .5)
+        reopened.pages[2].state['regions'].append(deepcopy(reopened.page.state['regions'][-1]))
+        self.assertEqual(reopened.unsent_ids(), {third})
+        self.assertEqual(reopened.distribute_layers(), (1, 1))
+        self.assertEqual([[shape['id'] for shape in shapes(page)].count(third) for page in reopened.pages], [1, 1, 1])
+        self.assertEqual(reopened.remove_layers_everywhere({third}), (3, 3))
+
+        # A layer whose copies share its id is matched by id only: an equal cover with
+        # another id that was in the file too stays.
+        twin = deepcopy(reopened.pages[0].state['regions'][0])
+        twin['shape']['rectangle']['id'] = 'A0000000-0000-4000-8000-000000000001'
+        reopened.pages[2].state['regions'].append(twin)
+        reopened._reopened_ids.add(twin['shape']['rectangle']['id'])
+        # Removing reaches the moved copy by id, and leaves the other layers.
+        self.assertEqual(reopened.layers_everywhere({first}), (3, 3))
+        self.assertEqual(reopened.remove_layers_everywhere({first}), (3, 3))
+        self.assertEqual([[shape['id'] for shape in shapes(page)] for page in reopened.pages],
+                         [[second], [second], [second, twin['shape']['rectangle']['id']]])
+        self.assertEqual([len(page.state['drawings']) for page in reopened.pages], [1, 1, 1])
+
+    def test_a_reopened_layer_partly_spread_counts_as_sent_but_one_added_now_does_not(self):
+        workspace = self.workspace(3)
+        first = cover(workspace, .1)
+        workspace.pages[1].state['regions'].append(deepcopy(workspace.page.state['regions'][0]))
+        # This session put the cover on one other page only: "all pages" still sends it.
+        self.assertEqual(workspace.unsent_ids(), {first})
+        project = Path(self.temp.name) / 'partly.bluraction'
+        workspace.save_project(project)
+        reopened = Workspace()
+        reopened.load_project(project)
+        reopened.set_page(0)
+        # The file cannot tell "some pages" from "all pages": held elsewhere means sent.
+        self.assertEqual(reopened.unsent_ids(), set())
+        self.assertEqual(reopened.distribute_layers(), (0, 0))
+        self.assertEqual(workspace.distribute_layers(), (1, 1))
+        self.assertEqual([ids(page) for page in workspace.pages], [[first]] * 3)
+        self.assertEqual(self.undo_counts(workspace), [1, 0, 1])
 
     def test_equal_layers_made_separately_stay_but_a_reopened_project_matches_by_shape(self):
         # Layers made in this session are matched by copy link only.
@@ -272,9 +347,8 @@ class AllPagesEngineTests(unittest.TestCase):
         first = cover(workspace, .1)
         workspace.distribute_layers()
         clone = workspace.clone_for_io()
-        self.assertEqual(clone._sent_ids, workspace._sent_ids)
-        self.assertEqual(clone._copy_origins, workspace._copy_origins)
-        self.assertEqual(set(clone._copy_origins.values()), {first})
+        self.assertEqual(clone._sent_ids, {first})
+        self.assertFalse(hasattr(workspace, '_copy_origins'))
         self.assertIsNot(clone._sent_ids, workspace._sent_ids)
 
         # The ids that came from a project file survive the clone too, and a newly opened
@@ -284,13 +358,13 @@ class AllPagesEngineTests(unittest.TestCase):
         reopened = Workspace()
         reopened.load_project(project)
         self.assertEqual(reopened._reopened_ids, set(sum((ids(page) for page in reopened.pages), [])))
-        self.assertEqual(len(reopened._reopened_ids), 2)
-        self.assertEqual((reopened._sent_ids, reopened._copy_origins), (set(), {}))
+        self.assertEqual(reopened._reopened_ids, {first})
+        self.assertEqual(reopened._sent_ids, set())
         self.assertEqual(reopened.clone_for_io()._reopened_ids, reopened._reopened_ids)
         reopened.load([self.source, self.source])
-        self.assertEqual((reopened._sent_ids, reopened._copy_origins, reopened._reopened_ids), (set(), {}, set()))
+        self.assertEqual((reopened._sent_ids, reopened._reopened_ids), (set(), set()))
         workspace.load([self.source, self.source])
-        self.assertEqual((workspace._sent_ids, workspace._copy_origins, workspace._reopened_ids), (set(), {}, set()))
+        self.assertEqual((workspace._sent_ids, workspace._reopened_ids), (set(), set()))
 
     def test_removing_takes_the_whole_group_and_locked_layers_like_the_mac(self):
         workspace = self.workspace(2)
