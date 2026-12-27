@@ -41,6 +41,9 @@ def check_cancel(cancel):
 
 
 MAX_SOURCE_BYTES = 1024 ** 3
+# Pages are rendered and written one at a time, so the total only has to admit every
+# document that can be opened: the page limit times the 24MP per-page limit (as on Mac).
+MAX_EXPORT_PIXELS = MAX_PAGES * 24_000_000
 
 
 @dataclass(frozen=True)
@@ -467,8 +470,8 @@ def export_pdf(pages, path, cancel=None, progress=None):
     target = fresh_target(path)
     # Metadata preflight must not decode every page merely to count pixels.
     sizes = [_page_point_size(page) for page in pages]
-    if sum(round(width * 2) * round(height * 2) for width, height in sizes) > 500_000_000:
-        raise ValueError('PDF 출력은 전체 5억 화소 이하로 나누어 저장하세요.')
+    if sum(round(width * 2) * round(height * 2) for width, height in sizes) > MAX_EXPORT_PIXELS:
+        raise ValueError(f'PDF 출력의 전체 화소 수가 한도({MAX_EXPORT_PIXELS // 100_000_000}억 화소)를 넘습니다. 나누어 저장하세요.')
     fd, name = tempfile.mkstemp(prefix='.bluraction-', suffix='.pdf', dir=target.parent)
     os.close(fd)
     try:
