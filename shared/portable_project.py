@@ -20,7 +20,7 @@ from .video_timeline import VideoTimelineError, validate_video_metadata
 MAX_V1_BYTES = 20 * 1024 * 1024
 MAX_V2_BYTES = 50 * 1024 * 1024
 MAX_V3_BYTES = 20 * 1024 * 1024
-MAX_PAGES = 200
+MAX_PAGES = 1000
 JSONValue = Any
 
 
@@ -296,7 +296,7 @@ def validate_project(data: Mapping[str, JSONValue]) -> tuple[str, ...]:
             fields = {"mediaPath", "regions", "drawings"}
             page = _object(page, path, fields, fields | {"pdfPageIndex", "sourceSHA256", "pdfGeometryVersion"}, reviews)
             _text(page["mediaPath"], path + ".mediaPath", 4096, reviews, nonempty=True, no_nul=True)
-            _optional(page, "pdfPageIndex", lambda v, p: _integer(v, p, 0, 199), path)
+            _optional(page, "pdfPageIndex", lambda v, p: _integer(v, p, 0, MAX_PAGES - 1), path)
             if page.get("pdfGeometryVersion") is not None:
                 _integer(page["pdfGeometryVersion"], path + ".pdfGeometryVersion", 1, 1)
                 if page.get("pdfPageIndex") is None:

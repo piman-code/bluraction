@@ -38,7 +38,7 @@ struct PageWorkspace {
         var errorDescription: String? {
             switch self {
             case .invalidInput: return "PDF 또는 읽을 수 있는 이미지 파일을 선택하세요."
-            case .tooManyPages: return "한 번에 열 수 있는 페이지는 최대 200장입니다."
+            case .tooManyPages: return "한 번에 열 수 있는 페이지는 최대 \(PageWorkspace.maximumPages.formatted(.number.locale(Locale(identifier: "ko_KR"))))장입니다."
             case .unreadablePDF: return "PDF를 읽을 수 없습니다. 암호화되었거나 손상되었는지 확인하세요."
             case .oversizedPage: return "페이지가 너무 큽니다. 렌더링 한도는 24MP입니다."
             case .exportFailed: return "문서 내보내기에 실패했습니다. 원본은 변경되지 않았습니다."
@@ -70,7 +70,7 @@ struct PageWorkspace {
     /// means "already sent"; and since 0.9.12 gave copies new ids, only these may be
     /// matched to one another by equal geometry and effect.
     var reopenedLayerIDs: Set<UUID> = []
-    static let maximumPages = 200
+    static let maximumPages = 1000
     static let maximumPDFBytes = 512 * 1024 * 1024
     static let maximumImageBytes = 128 * 1024 * 1024
     static let maximumSourceBytes = 1024 * 1024 * 1024

@@ -602,7 +602,7 @@
             {
               "type": "integer",
               "minimum": 0,
-              "maximum": 199
+              "maximum": 999
             },
             {
               "type": "null"
@@ -657,7 +657,7 @@
               "pdfPageIndex": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 199
+                "maximum": 999
               }
             }
           }
@@ -722,14 +722,14 @@
         "currentIndex": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 199
+          "maximum": 999
         },
         "pages": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/page"
           },
-          "maxItems": 200,
+          "maxItems": 1000,
           "minItems": 1
         }
       },

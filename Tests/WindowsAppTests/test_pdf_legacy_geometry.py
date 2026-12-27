@@ -164,7 +164,7 @@ class ActualPDFMetadataTests(unittest.TestCase):
         path = self.write_fixture(name='unit.pdf', mutate=lambda writer: writer.pages[0].__setitem__(NameObject('/UserUnit'), FloatObject(2)))
         with self.assertRaises(geometry.PDFGeometryError):
             geometry.inspect_pdf_geometry(path, [(100, 160)] * 12)
-        path = self.write_fixture(name='count.pdf', mutate=lambda writer: writer.root_object['/Pages'].__setitem__(NameObject('/Count'), NumberObject(201)))
+        path = self.write_fixture(name='count.pdf', mutate=lambda writer: writer.root_object['/Pages'].__setitem__(NameObject('/Count'), NumberObject(1001)))
         with self.assertRaises(geometry.PDFGeometryError):
             geometry.inspect_pdf_geometry(path, [(100, 160)] * 12)
 

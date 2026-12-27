@@ -131,7 +131,7 @@ class PortableProjectTests(unittest.TestCase):
         for mutation in (lambda d: d.update(currentIndex=2), lambda d: d.update(pages=[]),
             lambda d: d["pages"][0].update(pdfGeometryVersion=1),
             lambda d: d["pages"][1].update(pdfGeometryVersion=2),
-            lambda d: d["pages"][1].update(pdfPageIndex=200),
+            lambda d: d["pages"][1].update(pdfPageIndex=1000),
             lambda d: d["pages"][1].update(sourceSHA256="A" * 64)):
             data = fixture(2); mutation(data)
             with self.assertRaises(ProjectError):

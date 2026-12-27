@@ -294,9 +294,9 @@ extension MainWindowController {
         }
         let alert = NSAlert()
         alert.messageText = chosen.map { "선택한 \($0.count)개를 어느 쪽에 추가할까요?" } ?? "이 쪽의 작업 전체를 어느 쪽에 추가할까요?"
-        alert.informativeText = "쪽 번호를 쉼표로 나눠 적습니다. 예: 1-5, 8, 12 · 홀수 · 짝수 · 전체\n같은 위치에 더하며, 그 쪽에 이미 있는 작업은 그대로 둡니다. 지금은 \(workspace.currentIndex + 1)쪽이고 문서는 \(workspace.pages.count)쪽입니다."
+        alert.informativeText = "쪽 번호를 쉼표로 나눠 적습니다. 예: 1-5, 8, 12 · 홀수 · 짝수 · 전체\n일정한 간격은 1-181/4처럼 적습니다(1쪽부터 181쪽까지 4쪽마다: 1, 5, 9 …).\n같은 위치에 더하며, 그 쪽에 이미 있는 작업은 그대로 둡니다. 지금은 \(workspace.currentIndex + 1)쪽이고 문서는 \(workspace.pages.count)쪽입니다."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = "예: 1-5, 8, 12"
+        field.placeholderString = "예: 1-5, 8, 12 또는 1-181/4"
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         alert.addButton(withTitle: "추가")

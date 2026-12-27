@@ -406,7 +406,7 @@
             "$ref": "#/$defs/macPage"
           },
           "minItems": 1,
-          "maxItems": 200
+          "maxItems": 1000
         }
       },
       "required": [

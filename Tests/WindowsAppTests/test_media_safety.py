@@ -353,12 +353,15 @@ class MediaSafetyTests(unittest.TestCase):
         source = self.png()
         original = source.read_bytes()
         digest = media.fingerprint(source)
-        # 23 metadata-only 24MP pages cross the 500MP export budget. None of
-        # these synthetic descriptors may be decoded just to count pixels.
-        pages = [media.Page(source, digest, pdf_index=index, point_size=(3000, 2000)) for index in range(23)]
+        # The budget admits every openable document (MAX_PAGES pages of 24MP), so only
+        # one page more of metadata-only 24MP pages crosses it. None of these synthetic
+        # descriptors may be decoded just to count pixels.
+        self.assertEqual(media.MAX_EXPORT_PIXELS, media.MAX_PAGES * 24_000_000)
+        pages = [media.Page(source, digest, pdf_index=index, point_size=(3000, 2000))
+                 for index in range(media.MAX_PAGES + 1)]
         with patch.object(media, 'page_image', side_effect=AssertionError('Decoded before metadata budget')) as decode, \
              patch.object(media.tempfile, 'mkstemp', side_effect=AssertionError('Created output before metadata budget')) as temporary:
-            with self.assertRaisesRegex(ValueError, '5억 화소'):
+            with self.assertRaisesRegex(ValueError, '240억 화소'):
                 media.export_pdf(pages, self.folder / 'too-many-pixels.pdf')
         decode.assert_not_called(); temporary.assert_not_called()
         self.assertEqual(source.read_bytes(), original)

@@ -18,8 +18,9 @@ import os
 from pathlib import Path
 
 MAX_PDF_BYTES = 512 * 1024 ** 2
-MAX_PAGES = 200
-MAX_TREE_NODES = 1000
+MAX_PAGES = 1000
+# Leaves plus intermediate /Pages nodes: the same 5x room the 200-page limit had.
+MAX_TREE_NODES = 5 * MAX_PAGES
 MAX_TREE_DEPTH = 32
 EPSILON = 0.000001
 
@@ -143,7 +144,7 @@ def _raw_pages(reader, generic, cancel_check):
         if kind == '/Pages':
             count = item.get('/Count')
             if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_PAGES:
-                raise PDFGeometryError('PDF 페이지 수가 1–200 범위를 벗어납니다.')
+                raise PDFGeometryError(f'PDF 페이지 수가 1–{MAX_PAGES} 범위를 벗어납니다.')
             children = item.get('/Kids')
             if isinstance(children, generic.IndirectObject):
                 children = children.get_object()
@@ -153,7 +154,7 @@ def _raw_pages(reader, generic, cancel_check):
         elif kind == '/Page':
             leaves.append((item, values))
             if len(leaves) > MAX_PAGES:
-                raise PDFGeometryError('PDF 전체 페이지 수는 200 이하이어야 합니다.')
+                raise PDFGeometryError(f'PDF 전체 페이지 수는 {MAX_PAGES} 이하이어야 합니다.')
         else:
             raise PDFGeometryError('PDF 페이지 노드 종류를 확정할 수 없습니다.')
     if not leaves or len(leaves) != root['/Pages'].get_object().get('/Count'):
@@ -216,7 +217,7 @@ def inspect_pdf_geometry(path, qt_point_sizes, *, expected_identity=None, expect
     check = lambda: check_cancel(cancel)
     check()
     if not isinstance(qt_point_sizes, (list, tuple)) or not 1 <= len(qt_point_sizes) <= MAX_PAGES:
-        raise PDFGeometryError('실제 Qt PDF 페이지 크기 1–200개가 필요합니다.')
+        raise PDFGeometryError(f'실제 Qt PDF 페이지 크기 1–{MAX_PAGES}개가 필요합니다.')
     before = _capture_identity(path)
     if expected_identity is not None and before != expected_identity:
         raise PDFGeometryError('PDF 원본 identity가 로드 기준과 다릅니다.')
