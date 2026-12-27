@@ -17,7 +17,7 @@ from PySide6.QtCore import QFile, QIODevice, QMarginsF, QSize
 from PySide6.QtGui import QImage, QImageIOHandler, QImageReader, QImageWriter, QPainter, QPageLayout, QPageSize, QPdfWriter
 from PySide6.QtPdf import QPdfDocument, QPdfDocumentRenderOptions
 
-from shared.portable_project import validate_output_path, windows_reserved_name
+from shared.portable_project import MAX_PAGES, validate_output_path, windows_reserved_name
 from shared.source_identity import (StatSnapshot, metadata, stat_snapshot,
                                     same_domain, path_matches_descriptor)
 
@@ -251,8 +251,8 @@ def page_image(page, cancel=None):
 def load_pages(paths, cancel=None):
     if not paths:
         raise ValueError('파일을 선택하세요.')
-    if len(paths) > 200:
-        raise ValueError('PDF와 이미지 전체는 최대 200페이지입니다.')
+    if len(paths) > MAX_PAGES:
+        raise ValueError(f'PDF와 이미지 전체는 최대 {MAX_PAGES}페이지입니다.')
     total_bytes = 0
     identities = set()
     inputs = []
@@ -280,8 +280,8 @@ def load_pages(paths, cancel=None):
         _check_identity(source, captured)
         if source.suffix.lower() == '.pdf':
             with _read_qt_pdf(source) as document:
-                if document.pageCount() < 1 or len(pages) + document.pageCount() > 200:
-                    raise ValueError('PDF와 이미지 전체는 최대 200페이지입니다.')
+                if document.pageCount() < 1 or len(pages) + document.pageCount() > MAX_PAGES:
+                    raise ValueError(f'PDF와 이미지 전체는 최대 {MAX_PAGES}페이지입니다.')
                 for index in range(document.pageCount()):
                     check_cancel(cancel)
                     size = document.pagePointSize(index)
@@ -291,8 +291,8 @@ def load_pages(paths, cancel=None):
                         raise ValueError('PDF 페이지 해상도가 너무 큽니다.')
                     pages.append(Page(source, digest, None, index, (size.width(), size.height()), source_identity=captured))
         else:
-            if len(pages) >= 200:
-                raise ValueError('PDF와 이미지 전체는 최대 200페이지입니다.')
+            if len(pages) >= MAX_PAGES:
+                raise ValueError(f'PDF와 이미지 전체는 최대 {MAX_PAGES}페이지입니다.')
             if source.suffix.lower() in {'.heic', '.heif'}:
                 from .heif_codec import inspect_heif
                 size = QSize(*inspect_heif(source).size)

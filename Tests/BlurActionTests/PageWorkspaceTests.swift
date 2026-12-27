@@ -710,6 +710,14 @@ struct PageWorkspaceTests {
         #expect(try PageWorkspace.parsePageSelection("홀수", pageCount: 5) == [0, 2, 4])
         #expect(try PageWorkspace.parsePageSelection("짝수, 1", pageCount: 5) == [0, 1, 3])
         #expect(try PageWorkspace.parsePageSelection("전체", pageCount: 3) == [0, 1, 2])
+        // A range with a step: every 4th page counted from the first page of the range.
+        #expect(try PageWorkspace.parsePageSelection("1-181/4", pageCount: 200) == Array(stride(from: 0, through: 180, by: 4)))
+        #expect(try PageWorkspace.parsePageSelection("2~10/3, 9", pageCount: 10) == [1, 4, 7, 8])
+        #expect(try PageWorkspace.parsePageSelection("3-4/9", pageCount: 5) == [2])
+        #expect(try PageWorkspace.parsePageSelection("1-5/1", pageCount: 5) == [0, 1, 2, 3, 4])
+        #expect(throws: PageWorkspace.PageSelectionError.outOfRange("1-9/4", 5)) {
+            try PageWorkspace.parsePageSelection("1-9/4", pageCount: 5)
+        }
         #expect(throws: PageWorkspace.PageSelectionError.empty) {
             try PageWorkspace.parsePageSelection(" , ", pageCount: 5)
         }
@@ -719,7 +727,7 @@ struct PageWorkspaceTests {
         #expect(throws: PageWorkspace.PageSelectionError.outOfRange("0-2", 5)) {
             try PageWorkspace.parsePageSelection("0-2", pageCount: 5)
         }
-        for bad in ["5-3", "a", "1-", "-2", "1-2-3", "1.5", "9999999"] {
+        for bad in ["5-3", "a", "1-", "-2", "1-2-3", "1.5", "9999999", "1-5/0", "1-5/", "5/2", "1-5/2/2", "/2", "1-5/a"] {
             #expect(throws: PageWorkspace.PageSelectionError.invalid(bad)) {
                 try PageWorkspace.parsePageSelection(bad, pageCount: 5)
             }
@@ -731,7 +739,8 @@ struct PageWorkspaceTests {
     @Test
     func exportPixelBudgetCoversEveryOpenablePage() {
         #expect(PageWorkspace.maximumExportPixels == PageWorkspace.maximumPages * PageWorkspace.maximumPagePixels)
-        #expect(PageWorkspace.maximumExportPixels >= 200 * 1785 * 2526)
+        #expect(PageWorkspace.maximumPages == 1000)
+        #expect(PageWorkspace.maximumExportPixels >= PageWorkspace.maximumPages * 1785 * 2526)
         for error in [PageWorkspace.WorkspaceError.resourceLimit, .pdfTooLarge, .imageTooLarge,
                       .sourcesTooLarge, .outputTooLarge] {
             #expect(error.errorDescription?.isEmpty == false)

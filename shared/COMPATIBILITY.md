@@ -11,9 +11,9 @@ The experimental v3 video metadata contract (and v4, which adds reverse covers o
 | Format | Required fields | Bound |
 | --- | --- | --- |
 | v1 single-media | `version:1`, `mediaPath`, `regions`, `drawings` | 20 MiB UTF-8 JSON |
-| v2 ordered workspace | `version:2`, `title`, `currentIndex`, `pages` | 50 MiB UTF-8 JSON; 1–200 pages; selected index within pages |
+| v2 ordered workspace | `version:2`, `title`, `currentIndex`, `pages` | 50 MiB UTF-8 JSON; 1–1,000 pages (1–200 through Mac 0.9.13, which rejects larger projects); selected index within pages |
 | v2 page | `mediaPath`, `regions`, `drawings` | Up to 1,000 regions and 5,000 drawings per page |
-| v2 optional page metadata | `pdfPageIndex`, `sourceSHA256`, `pdfGeometryVersion` | PDF index 0–199; digest 64 lowercase hex characters; geometry version absent/null or 1, with 1 allowed only on PDF pages |
+| v2 optional page metadata | `pdfPageIndex`, `sourceSHA256`, `pdfGeometryVersion` | PDF index 0–999 (0–199 through Mac 0.9.13); digest 64 lowercase hex characters; geometry version absent/null or 1, with 1 allowed only on PDF pages |
 
 The pages array is the page order. Regions preserve their order and drawings preserve their order; the drawing list paints above the region list in the current Mac renderer. `currentIndex` is zero-based. Item UUIDs must be unique within a page across its regions and drawings; independent pages can reuse IDs. Groups reference UUIDs; no requirement that a separate group object exist. Undo/redo stacks, selection, media contents and output files are not saved in the project contract.
 

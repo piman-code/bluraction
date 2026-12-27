@@ -1,15 +1,15 @@
 import Foundation
 
-/// Page-number input ("1-5, 8, 홀수") and copying chosen layers onto other pages.
+/// Page-number input ("1-5, 8, 1-181/4, 홀수") and copying chosen layers onto other pages.
 extension PageWorkspace {
     enum PageSelectionError: LocalizedError, Equatable {
         case empty, invalid(String), outOfRange(String, Int)
 
         var errorDescription: String? {
             switch self {
-            case .empty: return "쪽 번호를 입력하세요. 예: 1-5, 8, 12"
+            case .empty: return "쪽 번호를 입력하세요. 예: 1-5, 8, 12 · 1-181/4(4쪽마다)"
             case .invalid(let token):
-                return "‘\(token)’은(는) 읽을 수 없습니다. 예: 1-5, 8, 12 · 홀수 · 짝수 · 전체"
+                return "‘\(token)’은(는) 읽을 수 없습니다. 예: 1-5, 8, 12 · 1-181/4(4쪽마다) · 홀수 · 짝수 · 전체"
             case .outOfRange(let token, let count):
                 return "‘\(token)’이(가) 문서 범위를 벗어납니다. 이 문서는 1쪽부터 \(count)쪽까지입니다."
             }
@@ -17,7 +17,8 @@ extension PageWorkspace {
     }
 
     /// Returns ascending zero-based page indices without duplicates.
-    /// Accepts numbers, ranges (`3-7`, `3~7`) and the words 전체/홀수/짝수, separated by commas.
+    /// Accepts numbers, ranges (`3-7`, `3~7`), ranges with a step (`1-181/4` = 1, 5, 9, … up to 181)
+    /// and the words 전체/홀수/짝수, separated by commas.
     static func parsePageSelection(_ text: String, pageCount: Int) throws -> [Int] {
         let tokens = text.split(whereSeparator: { ",，、;".contains($0) })
             .map { String($0.filter { !$0.isWhitespace }) }
@@ -30,16 +31,21 @@ extension PageWorkspace {
             case "홀수", "odd": chosen.formUnion(stride(from: 0, to: pageCount, by: 2))
             case "짝수", "even": chosen.formUnion(stride(from: 1, to: pageCount, by: 2))
             default:
-                let parts = token.split(omittingEmptySubsequences: false, whereSeparator: { "-~–—".contains($0) })
-                let numbers = parts.map { part -> Int? in
+                func number(_ part: Substring) -> Int? {
                     part.count <= 6 && !part.isEmpty && part.allSatisfy { $0.isASCII && $0.isNumber } ? Int(part) : nil
                 }
-                guard (1...2).contains(numbers.count), !numbers.contains(nil),
+                // "1-181/4": every 4th page of the range, counted from its first page.
+                let stepped = token.split(separator: "/", omittingEmptySubsequences: false)
+                let hasStep = stepped.count == 2
+                let numbers = stepped[0].split(omittingEmptySubsequences: false,
+                                               whereSeparator: { "-~–—".contains($0) }).map(number)
+                guard stepped.count <= 2, numbers.count == 2 || (numbers.count == 1 && !hasStep),
+                      !numbers.contains(nil), let step = hasStep ? number(stepped[1]) : 1, step >= 1,
                       let first = numbers[0], let last = numbers[numbers.count - 1], first <= last else {
                     throw PageSelectionError.invalid(token)
                 }
                 guard first >= 1, last <= pageCount else { throw PageSelectionError.outOfRange(token, pageCount) }
-                chosen.formUnion((first - 1)..<last)
+                chosen.formUnion(stride(from: first - 1, to: last, by: step))
             }
         }
         return chosen.sorted()

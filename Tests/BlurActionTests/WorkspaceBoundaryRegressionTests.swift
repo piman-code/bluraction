@@ -169,20 +169,20 @@ struct WorkspaceBoundaryRegressionTests {
         let dir = try directory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let png = dir.appendingPathComponent("source.png")
-        let acceptedPDF = dir.appendingPathComponent("199-pages.pdf")
-        let rejectedPDF = dir.appendingPathComponent("200-pages.pdf")
+        let acceptedPDF = dir.appendingPathComponent("one-under-limit.pdf")
+        let rejectedPDF = dir.appendingPathComponent("at-limit.pdf")
         try image(at: png)
-        try pdf(at: acceptedPDF, pages: 199)
-        try pdf(at: rejectedPDF, pages: 200)
+        try pdf(at: acceptedPDF, pages: PageWorkspace.maximumPages - 1)
+        try pdf(at: rejectedPDF, pages: PageWorkspace.maximumPages)
         let originals = try [png, acceptedPDF, rejectedPDF].map { try Data(contentsOf: $0) }
 
         for inputs in [[acceptedPDF, png], [png, acceptedPDF]] {
             let workspace = try PageWorkspace.open(inputs)
-            #expect(workspace.pages.count == 200)
+            #expect(workspace.pages.count == PageWorkspace.maximumPages)
             let projectURL = dir.appendingPathComponent("accepted.bluraction")
             let encoded = try MultiPageProjectFile.from(workspace, projectURL: projectURL).encoded()
             let restored = try MultiPageProjectFile.decode(encoded).workspace(relativeTo: projectURL)
-            #expect(restored.pages.count == 200)
+            #expect(restored.pages.count == PageWorkspace.maximumPages)
         }
         for inputs in [[rejectedPDF, png], [png, rejectedPDF]] {
             #expect(throws: PageWorkspace.WorkspaceError.tooManyPages) {
@@ -201,7 +201,7 @@ struct WorkspaceBoundaryRegressionTests {
         let valid = try MultiPageProjectFile.from(PageWorkspace.open([source]),
             projectURL: dir.appendingPathComponent("session.bluraction"))
         var tooMany = valid
-        tooMany.pages = Array(repeating: valid.pages[0], count: 201)
+        tooMany.pages = Array(repeating: valid.pages[0], count: PageWorkspace.maximumPages + 1)
         var longTitle = valid
         longTitle.title = String(repeating: "a", count: 256)
         var invalidIndex = valid

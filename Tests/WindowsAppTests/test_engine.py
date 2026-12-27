@@ -441,10 +441,10 @@ class EngineTests(unittest.TestCase):
             export_pdf(pages, self.folder / 'never.pdf')
         self.assertFalse((self.folder / 'never.pdf').exists())
 
-    def test_mixed_201_pages_reject_before_mutating_workspace(self):
+    def test_mixed_pages_over_limit_reject_before_mutating_workspace(self):
         old = self.workspace.page
-        with self.assertRaisesRegex(ValueError, '200'):
-            self.workspace.load([self.source] * 201)
+        with self.assertRaisesRegex(ValueError, '1000'):
+            self.workspace.load([self.source] * 1001)
         self.assertIs(self.workspace.page, old)
 
     def test_interpolation_duplicate_time_last_wins_base_before_start(self):
